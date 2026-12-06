@@ -1,0 +1,23 @@
+# Niemals Kundendaten oder Sicherungen hochladen
+*.json
+!package.json
+sicherung*
+backup*
+*.jpg
+*.jpeg
+*.png
+*.heic
+!assets/**/*.png
+
+# Schriftdateien nur nach Lizenzprüfung freigeben
+*.otf
+*.ttf
+*.woff
+*.woff2
+# Freigegeben (SIL OFL, Lizenztexte liegen bei): Cormorant, Great Vibes, Montserrat
+!assets/fonts/*.woff2
+
+# System
+.DS_Store
+Thumbs.db
+desktop.ini
