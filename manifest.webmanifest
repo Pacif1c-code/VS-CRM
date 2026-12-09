@@ -1,0 +1,15 @@
+{
+  "name": "VS-CRM",
+  "short_name": "VS-CRM",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F0EC",
+  "theme_color": "#F3F0EC",
+  "icons": [
+    { "src": "assets/icons/app-icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/icons/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

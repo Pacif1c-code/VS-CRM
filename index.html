@@ -3,57 +3,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>VS-CRM</title>
-  <!-- App-Symbol (Home-Bildschirm): neutrales Monogramm mit Discokugel, Vorlage assets/icons/app-icon.svg -->
-  <link rel="apple-touch-icon" href="assets/icons/app-icon-180.png">
+  <title>Kundenverwaltung</title>
+  <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#F3F0EC">
-  <style>
-    /* Schriften lokal eingebunden (offline), Lizenz: SIL OFL 1.1 – siehe assets/fonts/OFL-*.txt */
-    @font-face { font-family: "Mazius Display"; font-weight: 400; font-display: swap;
-                 src: url("assets/fonts/mazius-display-regular.woff2") format("woff2"); }
-    @font-face { font-family: "Great Vibes"; font-weight: 400; font-display: swap;
-                 src: url("assets/fonts/great-vibes-400.woff2") format("woff2"); }
-    @font-face { font-family: "Montserrat"; font-weight: 100 900; font-display: swap;
-                 src: url("assets/fonts/montserrat-variable.woff2") format("woff2"); }
-    :root {
-      --font-headline: "Mazius Display", Georgia, serif; /* Brand Board, SIL OFL (F26) */
-      --font-akzent: "Great Vibes", cursive;             /* Akzentschrift (F27) */
-      --font-text: "Montserrat", -apple-system, sans-serif;
-      --creme: #F3F0EC; --greige: #B6AAA0; --taupe: #82766F;
-      --rosa: #C6A4A5; --beere: #652A39; --dunkel: #211D1D;
-    }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: var(--creme);
-      color: var(--dunkel);           /* Fließtext Fast-Schwarz (F18) */
-      font-family: var(--font-text);
-      text-align: center;
-    }
-    main { display: flex; flex-direction: column; align-items: center; gap: 1.5rem; padding: 2rem; }
-    .logo { width: min(80vw, 320px); height: auto; }
-    .kugel { width: 96px; height: 96px; }
-    .sub { color: var(--beere); letter-spacing: 0.3em; font-size: 0.8rem; text-transform: uppercase; margin: 0; font-weight: 600; }
-    .titel { font-family: var(--font-headline); font-weight: 400; font-size: 2rem; letter-spacing: 0.05em; text-transform: uppercase; margin: 0; }
-    .claim { font-family: var(--font-akzent); color: var(--beere); font-size: 1.8rem; margin: 0; }
-    .nachweis { font-size: 0.7rem; color: var(--taupe); max-width: 28rem; margin: 1rem 0 0; }
-  </style>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="VS-CRM">
+  <meta name="format-detection" content="telephone=no">
+  <!-- Keine externen Verbindungen: alle Inhalte stammen aus diesem Ordner -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/app-icon-180.png">
+  <link rel="icon" type="image/png" href="assets/icons/app-icon-180.png">
+  <link rel="stylesheet" href="assets/css/app.css">
 </head>
 <body>
-  <main>
-    <!-- PLATZHALTER Logo (F19) -->
-    <img class="logo" src="assets/platzhalter/logo.svg" alt="Logo (Platzhalter)">
-    <!-- PLATZHALTER Discokugel (F19) -->
-    <img class="kugel" src="assets/platzhalter/discokugel.svg" alt="Discokugel (Platzhalter)">
-    <h1 class="titel">Kundenverwaltung</h1>
-    <!-- PLATZHALTER Claim: Markentexte werden nicht im Code gespeichert (NF-11) -->
-    <p class="claim">Claim</p>
-    <p class="sub">VS-CRM · in Entwicklung</p>
-    <!-- Schriftnachweis (vom Hersteller erbeten; Lizenztexte in assets/fonts/) -->
-    <p class="nachweis">Schriften: Mazius Display von Collletttivo (Alberto Casagrande, Luigi Gorlero, Nunzio Mazzaferro) · Great Vibes · Montserrat – jeweils SIL Open Font License 1.1</p>
+  <div id="demo-band" class="demo-band hidden">Vorschau mit erfundenen Beispieldaten</div>
+  <header class="kopf">
+    <button type="button" id="kopf-zurueck" class="zurueck hidden" aria-label="Zurück">‹</button>
+    <h1 id="kopf-titel">Kundenverwaltung</h1>
+    <span id="kopf-aktion"></span>
+  </header>
+
+  <main id="inhalt" aria-live="polite">
+    <noscript><p>Bitte JavaScript aktivieren. Auf dem iPhone die Seite in Safari öffnen und „Zum Home-Bildschirm“ wählen.</p></noscript>
   </main>
+
+  <nav class="nav" aria-label="Hauptnavigation">
+    <a href="#/" data-tab="start">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Übersicht</a>
+    <a href="#/kundinnen" data-tab="kundinnen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Kundinnen</a>
+    <a href="#/termine" data-tab="termine">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Termine</a>
+    <a href="#/einstellungen" data-tab="einstellungen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Einstellungen</a>
+  </nav>
+
+  <script src="assets/js/db.js"></script>
+  <script src="assets/js/app.js"></script>
 </body>
 </html>

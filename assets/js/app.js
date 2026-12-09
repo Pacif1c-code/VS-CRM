@@ -1,0 +1,852 @@
+/* Oberfläche der Kundenverwaltung. Läuft vollständig auf dem Gerät, ohne Netzwerkzugriffe. */
+(function () {
+  'use strict';
+
+  var APP_VERSION = '8.0.0.0';
+  var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
+  var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
+  var ZONEN = ['Innen', 'Mitte', 'Außen'];
+  var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
+  var SICHERUNG_TAGE = 7;
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var inhalt, seq = 0, objektUrls = [];
+
+  /* ---------- Hilfsfunktionen ---------- */
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function uid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var a = new Uint8Array(16); (window.crypto || window.msCrypto).getRandomValues(a);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function isoDate(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseISO(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; }
+  function heute() { return isoDate(new Date()); }
+  function addDays(s, n) { var d = parseISO(s); d.setDate(d.getDate() + n); return isoDate(d); }
+  function fmt(s) { var d = parseISO(s); return d ? pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() : ''; }
+  function fmtZeit(iso) { var d = new Date(iso); return isNaN(d) ? '' : fmt(isoDate(d)) + ', ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' Uhr'; }
+  function tageZwischen(a, b) { return Math.round((parseISO(b) - parseISO(a)) / 86400000); }
+  function wochentag(s) { return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][parseISO(s).getDay()]; }
+  function alter(geb) {
+    var g = parseISO(geb), h = new Date(); if (!g) return '';
+    var a = h.getFullYear() - g.getFullYear();
+    if (h.getMonth() < g.getMonth() || (h.getMonth() === g.getMonth() && h.getDate() < g.getDate())) a--;
+    return a;
+  }
+  function zahl(s) {
+    s = String(s == null ? '' : s).trim().replace(',', '.');
+    if (s === '') return null;
+    var n = Number(s); return isNaN(n) ? NaN : n;
+  }
+  function zeigeZahl(n) { return n == null || n === '' ? '' : String(n).replace('.', ','); }
+  function name(k) { return k ? (k.vorname + ' ' + k.nachname) : 'Unbekannt'; }
+  function initialen(k) { return ((k.vorname || ' ')[0] + (k.nachname || ' ')[0]).toUpperCase(); }
+  function url(blob) { var u = URL.createObjectURL(blob); objektUrls.push(u); return u; }
+
+  /* Geburtstag liegt höchstens 14 Tage vor dem Termin (oder am Termintag). Gibt das Geburtstagsdatum zurück. */
+  function geburtstagVorTermin(geb, termin) {
+    var g = parseISO(geb), t = parseISO(termin); if (!g || !t) return null;
+    for (var j = t.getFullYear(); j >= t.getFullYear() - 1; j--) {
+      var tag = g.getDate();
+      if (g.getMonth() === 1 && tag === 29 && new Date(j, 1, 29).getMonth() !== 1) tag = 28;
+      var b = isoDate(new Date(j, g.getMonth(), tag));
+      var diff = tageZwischen(b, termin);
+      if (diff >= 0 && diff <= 14) return b;
+    }
+    return null;
+  }
+  function istNeukundin(behandlungen) {
+    var h = heute();
+    return !behandlungen.some(function (b) { return b.datum < h; });
+  }
+  function fotoErlaubt(ew) { return !!(ew && ew.fotoDokumentation === 'ja' && !ew.widerrufenAm); }
+
+  function toast(text) {
+    var t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = text;
+    document.body.appendChild(t); setTimeout(function () { t.remove(); }, 2600);
+  }
+  function fehler(e) { console.error(e); toast('Fehler: ' + (e && e.message ? e.message : e)); }
+  function gehe(hash) { location.hash = hash; }
+  function ersetze(hash) { location.replace(location.pathname + location.search + '#' + hash); }
+
+  function einstellungen() { return DB.get('einstellungen', 'app').then(function (e) { return e || { key: 'app' }; }); }
+
+  /* ---------- Formular-Bausteine ---------- */
+  function labelHtml(text, o) {
+    return esc(text) + (o.pflicht ? ' <span class="pflicht" aria-label="Pflichtfeld">★</span>' : '') +
+      (o.vorl ? ' <span class="vorl">⚠️ vorläufig</span>' : '');
+  }
+  function fText(n, text, wert, o) {
+    o = o || {};
+    var attr = o.zahl ? ' inputmode="decimal" data-zahl' : '';
+    if (o.ph) attr += ' placeholder="' + esc(o.ph) + '"';
+    return '<div class="feld"' + (o.pflicht ? ' data-pflicht' : '') + '><label for="f-' + n + '">' + labelHtml(text, o) + '</label>' +
+      '<input type="' + (o.typ || 'text') + '" id="f-' + n + '" name="' + n + '" value="' + esc(wert == null ? '' : wert) + '"' + attr +
+      (o.typ === 'text' || !o.typ ? ' autocomplete="off"' : '') + '>' + (o.hilfe ? '<div class="leise">' + esc(o.hilfe) + '</div>' : '') + '</div>';
+  }
+  function fDatum(n, text, wert, o) { o = o || {}; o.typ = 'date'; return fText(n, text, wert, o); }
+  function fArea(n, text, wert, o) {
+    o = o || {};
+    return '<div class="feld"' + (o.pflicht ? ' data-pflicht' : '') + '><label for="f-' + n + '">' + labelHtml(text, o) + '</label>' +
+      '<textarea id="f-' + n + '" name="' + n + '">' + esc(wert || '') + '</textarea></div>';
+  }
+  /* Auswahl als Chips: mehrfach = Checkboxen, sonst Radio */
+  function fWahl(n, text, optionen, wert, o) {
+    o = o || {};
+    var typ = o.mehrfach ? 'checkbox' : 'radio';
+    var werte = o.mehrfach ? (wert || []) : [wert];
+    var chips = optionen.map(function (op) {
+      var v = Array.isArray(op) ? op[0] : op, l = Array.isArray(op) ? op[1] : op;
+      return '<label><input type="' + typ + '" name="' + n + '" value="' + esc(v) + '"' + (werte.indexOf(v) >= 0 ? ' checked' : '') +
+        (o.gesperrt && o.gesperrt.indexOf(v) >= 0 ? ' disabled' : '') + '><span>' + esc(l) + '</span></label>';
+    }).join('');
+    return '<div class="feld"' + (o.pflicht ? ' data-pflicht' : '') + '><div class="label" id="l-' + n + '">' + labelHtml(text, o) + '</div>' +
+      '<div class="chips" role="' + (o.mehrfach ? 'group' : 'radiogroup') + '" aria-labelledby="l-' + n + '">' + chips + '</div>' +
+      (o.hilfe ? '<div class="leise" style="margin-top:6px">' + esc(o.hilfe) + '</div>' : '') + '</div>';
+  }
+  function fJaNein(n, text, wert, o) { return fWahl(n, text, [['ja', 'Ja'], ['nein', 'Nein']], wert, o); }
+
+  function wert(form, n) { var el = form.elements[n]; return el ? String(el.value || '').trim() : ''; }
+  function werte(form, n) { return $$('input[name="' + n + '"]:checked', form).map(function (i) { return i.value; }); }
+
+  function pruefen(form) {
+    var erstes = null;
+    $$('.feld', form).forEach(function (f) { f.classList.remove('ungueltig'); var e = $('.fehlertext.auto', f); if (e) e.remove(); });
+    function markiere(f, text) {
+      f.classList.add('ungueltig');
+      f.insertAdjacentHTML('beforeend', '<div class="fehlertext auto">' + esc(text) + '</div>');
+      erstes = erstes || f;
+    }
+    $$('.feld[data-pflicht]', form).forEach(function (f) {
+      if (f.closest('.hidden')) return;
+      var radios = $$('input[type=radio],input[type=checkbox]', f), ok;
+      if (radios.length) ok = radios.some(function (r) { return r.checked; });
+      else ok = $$('input,select,textarea', f).every(function (i) { return i.value.trim() !== ''; });
+      if (!ok) markiere(f, 'Bitte ausfüllen.');
+    });
+    $$('input[data-zahl]', form).forEach(function (i) {
+      var f = i.closest('.feld');
+      if (!f.closest('.hidden') && !f.classList.contains('ungueltig') && isNaN(zahl(i.value))) markiere(f, 'Bitte eine Zahl eingeben (z. B. 9,5).');
+    });
+    if (erstes) {
+      erstes.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      toast('Bitte die markierten Felder prüfen.');
+      return false;
+    }
+    return true;
+  }
+
+  /* ---------- Rahmen ---------- */
+  function kopf(titel, zurueck, aktion) {
+    $('#kopf-titel').textContent = titel;
+    document.title = titel + ' · Kundenverwaltung';
+    var z = $('#kopf-zurueck');
+    z.classList.toggle('hidden', !zurueck);
+    z.onclick = function () { gehe(zurueck); };
+    $('#kopf-aktion').innerHTML = aktion || '';
+  }
+  function navAktiv(tab) {
+    $$('.nav a').forEach(function (a) { a.classList.toggle('aktiv', a.getAttribute('data-tab') === tab); });
+  }
+
+  var ROUTEN = [
+    [/^\/?$/, 'start', function () { return viewStart(); }],
+    [/^\/kundinnen$/, 'kundinnen', function () { return viewKundinnen(); }],
+    [/^\/kundin\/neu$/, 'kundinnen', function () { return viewKundinForm(null); }],
+    [/^\/kundin\/([^/]+)\/bearbeiten$/, 'kundinnen', function (m) { return viewKundinForm(m[1]); }],
+    [/^\/kundin\/([^/]+)\/anamnese\/neu$/, 'kundinnen', function (m) { return viewAnamnese(m[1], null); }],
+    [/^\/anamnese\/([^/]+)$/, 'kundinnen', function (m) { return viewAnamnese(null, m[1]); }],
+    [/^\/kundin\/([^/]+)\/einwilligungen$/, 'kundinnen', function (m) { return viewEinwilligungen(m[1]); }],
+    [/^\/kundin\/([^/]+)\/befund$/, 'kundinnen', function (m) { return viewBefund(m[1]); }],
+    [/^\/kundin\/([^/]+)\/behandlung\/neu$/, 'kundinnen', function (m) { return viewBehandlung(m[1], null); }],
+    [/^\/behandlung\/([^/]+)$/, 'kundinnen', function (m) { return viewBehandlung(null, m[1]); }],
+    [/^\/kundin\/([^/]+)$/, 'kundinnen', function (m) { return viewKundin(m[1]); }],
+    [/^\/termine$/, 'termine', function () { return viewTermine(); }],
+    [/^\/einstellungen$/, 'einstellungen', function () { return viewEinstellungen(); }]
+  ];
+
+  function render() {
+    var pfad = decodeURIComponent((location.hash || '#/').slice(1)) || '/';
+    var meinSeq = ++seq;
+    objektUrls.forEach(function (u) { URL.revokeObjectURL(u); }); objektUrls = [];
+    var ov = $('.overlay'); if (ov) ov.remove();
+    for (var i = 0; i < ROUTEN.length; i++) {
+      var m = ROUTEN[i][0].exec(pfad);
+      if (m) {
+        navAktiv(ROUTEN[i][1]);
+        return Promise.resolve(ROUTEN[i][2](m)).then(function (r) {
+          if (meinSeq !== seq || !r) return;
+          kopf(r.titel, r.zurueck, r.aktion);
+          inhalt.innerHTML = r.html;
+          window.scrollTo(0, 0);
+          if (r.nach) r.nach(inhalt);
+        }).catch(fehler);
+      }
+    }
+    ersetze('/');
+  }
+
+  /* ---------- Übersicht ---------- */
+  function termineMitKundin() {
+    return Promise.all([DB.all('behandlungen'), DB.all('kundinnen')]).then(function (r) {
+      var km = {}; r[1].forEach(function (k) { km[k.id] = k; });
+      var h = heute();
+      var termine = r[0].filter(function (b) { return b.datum >= h; })
+        .sort(function (a, b) { return a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : 0; })
+        .map(function (b) { var k = km[b.kundinId]; return { b: b, k: k, geb: k ? geburtstagVorTermin(k.geburtsdatum, b.datum) : null }; });
+      return { termine: termine, kundinnen: r[1], behandlungen: r[0] };
+    });
+  }
+
+  function terminZeile(t) {
+    var tage = tageZwischen(heute(), t.b.datum);
+    var wann = tage === 0 ? 'heute' : tage === 1 ? 'morgen' : 'in ' + tage + ' Tagen';
+    return '<li><a href="#/behandlung/' + esc(t.b.id) + '"><div class="avatar">' + esc(t.k ? initialen(t.k) : '?') + '</div>' +
+      '<div class="mitte"><div class="titel">' + esc(name(t.k)) + (t.geb ? ' <span class="badge warn">🎂 Geburtstag</span>' : '') + '</div>' +
+      '<div class="unter">' + esc(wochentag(t.b.datum) + ', ' + fmt(t.b.datum) + ' · ' + wann + ' · ' + t.b.art) + '</div></div>' +
+      '<span class="pfeil">›</span></a></li>';
+  }
+
+  function markeHtml(e) {
+    var logo = e.logo ? url(e.logo) : 'assets/platzhalter/logo.svg';
+    var kugel = e.discokugel ? url(e.discokugel) : 'assets/platzhalter/discokugel.svg';
+    return '<div class="marke"><div class="bilder"><img src="' + esc(logo) + '" alt="Logo"><img src="' + esc(kugel) + '" alt="" style="max-height:56px"></div>' +
+      '<div class="name">' + esc(e.studioName || 'Kundenverwaltung') + '</div>' +
+      (e.claim ? '<div class="akzent">' + esc(e.claim) + '</div>' : '') + '</div>';
+  }
+
+  function viewStart() {
+    return Promise.all([einstellungen(), termineMitKundin()]).then(function (r) {
+      var e = r[0], d = r[1], html = markeHtml(e);
+
+      if (d.kundinnen.length) {
+        var tage = e.letzteSicherungAm ? tageZwischen(isoDate(new Date(e.letzteSicherungAm)), heute()) : null;
+        if (tage == null || tage >= SICHERUNG_TAGE) {
+          html += '<div class="karte hinweis warn"><h3>Sicherung</h3><p>' +
+            (tage == null ? 'Es wurde noch keine Sicherung erstellt.' : 'Die letzte Sicherung ist ' + tage + ' Tage alt.') +
+            ' Bitte eine Sicherung erstellen und in „Dateien“ ablegen.</p><a class="knopf zweit" href="#/einstellungen">Zur Sicherung</a></div>';
+        }
+      }
+
+      var geb = d.termine.filter(function (t) { return t.geb; });
+      if (geb.length) {
+        html += '<div class="karte hinweis"><h2>🎂 Geburtstage vor Terminen</h2><ul class="liste">' + geb.map(function (t) {
+          return '<li><a href="#/kundin/' + esc(t.k.id) + '"><div class="avatar">' + esc(initialen(t.k)) + '</div><div class="mitte">' +
+            '<div class="titel">' + esc(name(t.k)) + '</div><div class="unter">Geburtstag ' + esc(fmt(t.geb)) + ' · Termin ' + esc(fmt(t.b.datum)) +
+            '</div></div><span class="pfeil">›</span></a></li>';
+        }).join('') + '</ul></div>';
+      }
+
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Nächste Termine</h2><a href="#/termine">Alle</a></div><ul class="liste">' +
+        (d.termine.length ? d.termine.slice(0, 5).map(terminZeile).join('') : '<li class="leer">Keine geplanten Termine.</li>') + '</ul></div>';
+
+      html += '<div class="knopfreihe"><a class="knopf" href="#/kundin/neu">+ Neue Kundin</a><a class="knopf zweit" href="#/kundinnen">Kundinnen (' + d.kundinnen.length + ')</a></div>';
+      return { titel: 'Übersicht', html: html };
+    });
+  }
+
+  /* ---------- Kundinnen ---------- */
+  function viewKundinnen() {
+    return Promise.all([DB.all('kundinnen'), DB.all('behandlungen')]).then(function (r) {
+      var letzte = {}, h = heute();
+      r[1].forEach(function (b) { if (b.datum <= h && (!letzte[b.kundinId] || b.datum > letzte[b.kundinId])) letzte[b.kundinId] = b.datum; });
+      var ks = r[0].sort(function (a, b) { return (a.nachname + ' ' + a.vorname).localeCompare(b.nachname + ' ' + b.vorname, 'de'); });
+      var html = '<div class="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>' +
+        '<input type="search" id="suche" placeholder="Name suchen" aria-label="Name suchen" autocomplete="off"></div>' +
+        '<div class="karte"><ul class="liste" id="kliste">' + (ks.length ? ks.map(function (k) {
+          return '<li data-suche="' + esc((k.vorname + ' ' + k.nachname + ' ' + k.nachname + ' ' + k.vorname).toLowerCase()) + '"><a href="#/kundin/' + esc(k.id) + '">' +
+            '<div class="avatar">' + esc(initialen(k)) + '</div><div class="mitte"><div class="titel">' + esc(k.nachname + ', ' + k.vorname) + '</div>' +
+            '<div class="unter">geb. ' + esc(fmt(k.geburtsdatum)) + (letzte[k.id] ? ' · zuletzt ' + esc(fmt(letzte[k.id])) : ' · noch keine Behandlung') + '</div></div>' +
+            '<span class="pfeil">›</span></a></li>';
+        }).join('') : '<li class="leer">Noch keine Kundinnen angelegt.</li>') + '<li class="leer hidden" id="keintreffer">Keine Treffer.</li></ul></div>' +
+        '<a class="knopf voll" href="#/kundin/neu">+ Neue Kundin</a>';
+      return {
+        titel: 'Kundinnen', html: html, aktion: '<a class="aktion" href="#/kundin/neu" aria-label="Neue Kundin">+</a>',
+        nach: function (el) {
+          $('#suche', el).addEventListener('input', function () {
+            var q = this.value.trim().toLowerCase(), n = 0;
+            $$('#kliste li[data-suche]', el).forEach(function (li) {
+              var ok = li.getAttribute('data-suche').indexOf(q) >= 0; li.classList.toggle('hidden', !ok); if (ok) n++;
+            });
+            $('#keintreffer', el).classList.toggle('hidden', n > 0 || !ks.length);
+          });
+        }
+      };
+    });
+  }
+
+  function viewKundinForm(id) {
+    return (id ? DB.get('kundinnen', id) : Promise.resolve(null)).then(function (k) {
+      if (id && !k) { ersetze('/kundinnen'); return null; }
+      k = k || {};
+      var html = '<form id="form" novalidate><div class="karte">' +
+        fText('vorname', 'Vorname', k.vorname, { pflicht: true }) +
+        fText('nachname', 'Nachname', k.nachname, { pflicht: true }) +
+        fDatum('geburtsdatum', 'Geburtsdatum', k.geburtsdatum, { pflicht: true }) +
+        fArea('notizen', 'Notizen', k.notizen) +
+        '</div><button class="knopf voll" type="submit">Speichern</button>' +
+        (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Kundin löschen</button></div>' : '') + '</form>';
+      return {
+        titel: id ? 'Kundin bearbeiten' : 'Neue Kundin', zurueck: id ? '/kundin/' + id : '/kundinnen', html: html,
+        nach: function (el) {
+          var f = $('#form', el);
+          f.addEventListener('submit', function (ev) {
+            ev.preventDefault(); if (!pruefen(f)) return;
+            var neu = {
+              id: k.id || uid(), vorname: wert(f, 'vorname'), nachname: wert(f, 'nachname'),
+              geburtsdatum: wert(f, 'geburtsdatum'), notizen: wert(f, 'notizen'), angelegtAm: k.angelegtAm || new Date().toISOString()
+            };
+            DB.put('kundinnen', neu).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + neu.id); }).catch(fehler);
+          });
+          var l = $('#loeschen', el);
+          if (l) l.addEventListener('click', function () {
+            if (!confirm('Kundin „' + name(k) + '“ mit allen Anamnesen, Behandlungen und Fotos endgültig löschen?')) return;
+            DB.deleteKundin(k.id).then(function () { toast('Gelöscht.'); ersetze('/kundinnen'); }).catch(fehler);
+          });
+        }
+      };
+    });
+  }
+
+  function viewKundin(id) {
+    return Promise.all([
+      DB.get('kundinnen', id), DB.by('anamnesen', 'kundinId', id), DB.get('einwilligungen', id),
+      DB.get('befunde', id), DB.by('behandlungen', 'kundinId', id), DB.by('fotos', 'kundinId', id)
+    ]).then(function (r) {
+      var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
+      var an = r[1].sort(function (a, b) { return a.datum < b.datum ? 1 : -1; });
+      var ew = r[2], bef = r[3], h = heute();
+      var beh = r[4].sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : 0; });
+      var fotoAnzahl = {}; r[5].forEach(function (f) { fotoAnzahl[f.behandlungId] = (fotoAnzahl[f.behandlungId] || 0) + 1; });
+      var neu = istNeukundin(beh);
+      var gebHinweis = beh.filter(function (b) { return b.datum >= h && geburtstagVorTermin(k.geburtsdatum, b.datum); })[0];
+
+      var html = '<div class="karte"><h2>' + esc(name(k)) + '</h2>' +
+        (neu ? '<span class="badge">Neukundin</span> ' : '') +
+        (gebHinweis ? '<span class="badge warn">🎂 Geburtstag vor Termin am ' + esc(fmt(gebHinweis.datum)) + '</span>' : '') +
+        '<dl class="daten" style="margin-top:10px"><dt>Geburtsdatum</dt><dd>' + esc(fmt(k.geburtsdatum)) + ' (' + esc(alter(k.geburtsdatum)) + ' Jahre)</dd>' +
+        (k.notizen ? '<dt>Notizen</dt><dd>' + esc(k.notizen).replace(/\n/g, '<br>') + '</dd>' : '') + '</dl></div>';
+
+      // Behandlungen
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Behandlungen</h2><a href="#/kundin/' + esc(id) + '/behandlung/neu">+ Neu</a></div><ul class="liste">' +
+        (beh.length ? beh.map(function (b) {
+          var termin = b.datum >= h;
+          return '<li><a href="#/behandlung/' + esc(b.id) + '"><div class="mitte"><div class="titel">' + esc(b.art) +
+            (termin ? ' <span class="badge">Termin</span>' : '') + '</div><div class="unter">' + esc(fmt(b.datum)) +
+            (fotoAnzahl[b.id] ? ' · ' + fotoAnzahl[b.id] + ' Foto(s)' : '') + (b.ergebnisAnmerkung ? ' · ' + esc(b.ergebnisAnmerkung.slice(0, 40)) : '') +
+            '</div></div><span class="pfeil">›</span></a></li>';
+        }).join('') : '<li class="leer">Noch keine Behandlungen.</li>') + '</ul></div>';
+
+      // Einwilligungen
+      var ewHtml;
+      if (!ew) ewHtml = '<p class="leise">Noch nicht erfasst.</p>';
+      else ewHtml = '<dl class="daten"><dt>Foto-Dokumentation</dt><dd>' + esc(jn(ew.fotoDokumentation)) + '</dd>' +
+        '<dt>Veröffentlichung</dt><dd>' + esc(jn(ew.veroeffentlichung)) + (ew.instagramName ? ' (' + esc(ew.instagramName) + ')' : '') + '</dd>' +
+        (ew.widerrufenAm ? '<dt>Widerrufen am</dt><dd><span class="badge warn">' + esc(fmt(ew.widerrufenAm)) + '</span></dd>' : '') +
+        '<dt>Datenschutz</dt><dd>' + esc(fmt(ew.datenschutzUnterschriebenAm) || '–') + '</dd>' +
+        '<dt>Einverständnis</dt><dd>' + esc(fmt(ew.einverstaendnisUnterschriebenAm) || '–') + '</dd>' +
+        '<dt>Storno</dt><dd>' + esc(fmt(ew.stornoUnterschriebenAm) || '–') + '</dd></dl>';
+      html += '<div class="karte' + (ew ? '' : ' hinweis warn') + '"><div class="abschnitt-kopf"><h2>Einwilligungen</h2><a href="#/kundin/' + esc(id) + '/einwilligungen">' + (ew ? 'Bearbeiten' : '+ Erfassen') + '</a></div>' + ewHtml + '</div>';
+
+      // Anamnesen
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Anamnese</h2><a href="#/kundin/' + esc(id) + '/anamnese/neu">+ Neu</a></div><ul class="liste">' +
+        (an.length ? an.map(function (a) {
+          return '<li><a href="#/anamnese/' + esc(a.id) + '"><div class="mitte"><div class="titel">' + esc(fmt(a.datum)) + '</div><div class="unter">Allergien: ' +
+            esc(jn(a.allergien)) + (a.allergienText ? ' (' + esc(a.allergienText) + ')' : '') + ' · Kreislauf u. a.: ' + esc(jn(a.kreislaufEpilepsieDiabetesPanik)) +
+            '</div></div><span class="pfeil">›</span></a></li>';
+        }).join('') : '<li class="leer">Noch keine Anamnese.</li>') + '</ul></div>';
+
+      // Naturwimpernbefund
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Naturwimpern</h2><a href="#/kundin/' + esc(id) + '/befund">' + (bef ? 'Bearbeiten' : '+ Erfassen') + '</a></div>' +
+        (bef ? '<dl class="daten"><dt>Datum</dt><dd>' + esc(fmt(bef.datum)) + '</dd><dt>Länge (mm)</dt><dd>innen ' + esc(zeigeZahl(bef.laengeInnen) || '–') +
+          ' · mitte ' + esc(zeigeZahl(bef.laengeMitte) || '–') + ' · außen ' + esc(zeigeZahl(bef.laengeAussen) || '–') + '</dd>' +
+          ((bef.merkmale || []).length ? '<dt>Merkmale</dt><dd>' + esc(bef.merkmale.join(', ')) + (bef.sonstiges ? ' (' + esc(bef.sonstiges) + ')' : '') + '</dd>' : '') +
+          (bef.augenform ? '<dt>Augenform</dt><dd>' + esc(bef.augenform) + '</dd>' : '') + '</dl>'
+          : '<p class="leise">Wird vor der Erstbehandlung erfasst.</p>') + '</div>';
+
+      return {
+        titel: k.vorname, zurueck: '/kundinnen', html: html,
+        aktion: '<a class="aktion" href="#/kundin/' + esc(id) + '/bearbeiten">Bearbeiten</a>'
+      };
+    });
+  }
+  function jn(v) { return v === 'ja' ? 'Ja' : v === 'nein' ? 'Nein' : '–'; }
+
+  /* ---------- Anamnese ---------- */
+  function viewAnamnese(kundinId, id) {
+    return (id ? DB.get('anamnesen', id) : Promise.resolve(null)).then(function (a) {
+      if (id && !a) { ersetze('/kundinnen'); return null; }
+      a = a || {}; kundinId = kundinId || a.kundinId;
+      return Promise.all([DB.get('kundinnen', kundinId), DB.by('behandlungen', 'kundinId', kundinId)]).then(function (r) {
+        var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
+        var blau = istNeukundin(r[1]) || a.vorherWimpernlifting || a.vorherBrauenlifting;
+        var html = '<form id="form" novalidate><div class="karte"><p class="leise">' + esc(name(k)) + '</p>' +
+          fDatum('datum', 'Datum', a.datum || heute(), { pflicht: true }) +
+          (blau ? '<h3>Nur bei Neukundinnen</h3>' +
+            fJaNein('vorherWimpernlifting', 'Schon einmal Wimpernlifting gehabt?', a.vorherWimpernlifting) +
+            fJaNein('vorherBrauenlifting', 'Schon einmal Augenbrauenlifting gehabt?', a.vorherBrauenlifting) : '') +
+          '<h3>Gesundheit</h3>' +
+          fJaNein('allergien', 'Allergien bekannt?', a.allergien, { pflicht: true }) +
+          '<div id="allergieText" class="' + (a.allergien === 'ja' ? '' : 'hidden') + '">' + fText('allergienText', 'Welche Allergien?', a.allergienText) + '</div>' +
+          fJaNein('kreislaufEpilepsieDiabetesPanik', 'Kreislaufprobleme, Epilepsie, Diabetes oder Panikattacken?', a.kreislaufEpilepsieDiabetesPanik, { pflicht: true }) +
+          '</div><button class="knopf voll" type="submit">Speichern</button>' +
+          (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Anamnese löschen</button></div>' : '') + '</form>';
+        return {
+          titel: id ? 'Anamnese' : 'Neue Anamnese', zurueck: '/kundin/' + kundinId, html: html,
+          nach: function (el) {
+            var f = $('#form', el);
+            $$('input[name=allergien]', f).forEach(function (i) {
+              i.addEventListener('change', function () { $('#allergieText', f).classList.toggle('hidden', wert(f, 'allergien') !== 'ja'); });
+            });
+            f.addEventListener('submit', function (ev) {
+              ev.preventDefault(); if (!pruefen(f)) return;
+              var neu = {
+                id: a.id || uid(), kundinId: kundinId, datum: wert(f, 'datum'),
+                vorherWimpernlifting: blau ? wert(f, 'vorherWimpernlifting') : (a.vorherWimpernlifting || ''),
+                vorherBrauenlifting: blau ? wert(f, 'vorherBrauenlifting') : (a.vorherBrauenlifting || ''),
+                allergien: wert(f, 'allergien'), allergienText: wert(f, 'allergien') === 'ja' ? wert(f, 'allergienText') : '',
+                kreislaufEpilepsieDiabetesPanik: wert(f, 'kreislaufEpilepsieDiabetesPanik')
+              };
+              DB.put('anamnesen', neu).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+            });
+            var l = $('#loeschen', el);
+            if (l) l.addEventListener('click', function () {
+              if (!confirm('Diese Anamnese löschen?')) return;
+              DB.del('anamnesen', a.id).then(function () { toast('Gelöscht.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+            });
+          }
+        };
+      });
+    });
+  }
+
+  /* ---------- Einwilligungen ---------- */
+  function viewEinwilligungen(kundinId) {
+    return Promise.all([DB.get('kundinnen', kundinId), DB.get('einwilligungen', kundinId)]).then(function (r) {
+      var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
+      var e = r[1] || {};
+      var html = '<form id="form" novalidate><div class="karte"><p class="leise">' + esc(name(k)) + ' · Angaben laut unterschriebenem Papierformular.</p>' +
+        fJaNein('fotoDokumentation', 'Foto-Dokumentation erlaubt?', e.fotoDokumentation, { pflicht: true }) +
+        fJaNein('veroeffentlichung', 'Veröffentlichung erlaubt?', e.veroeffentlichung, { pflicht: true }) +
+        '<div id="insta" class="' + (e.veroeffentlichung === 'ja' ? '' : 'hidden') + '">' + fText('instagramName', 'Instagram-Name', e.instagramName, { ph: '@name' }) + '</div>' +
+        fDatum('widerrufenAm', 'Widerrufen am', e.widerrufenAm, { hilfe: 'Nur ausfüllen, wenn eine Einwilligung widerrufen wurde.' }) +
+        '</div><div class="karte"><h3>Papierformulare unterschrieben am</h3>' +
+        fDatum('datenschutzUnterschriebenAm', 'Datenschutz', e.datenschutzUnterschriebenAm) +
+        fDatum('einverstaendnisUnterschriebenAm', 'Einverständnis', e.einverstaendnisUnterschriebenAm) +
+        fDatum('stornoUnterschriebenAm', 'Storno', e.stornoUnterschriebenAm) +
+        '<button class="knopf zweit" type="button" id="alleHeute">Alle drei auf heute setzen</button>' +
+        '</div><button class="knopf voll" type="submit">Speichern</button></form>';
+      return {
+        titel: 'Einwilligungen', zurueck: '/kundin/' + kundinId, html: html,
+        nach: function (el) {
+          var f = $('#form', el);
+          $$('input[name=veroeffentlichung]', f).forEach(function (i) {
+            i.addEventListener('change', function () { $('#insta', f).classList.toggle('hidden', wert(f, 'veroeffentlichung') !== 'ja'); });
+          });
+          $('#alleHeute', f).addEventListener('click', function () {
+            ['datenschutzUnterschriebenAm', 'einverstaendnisUnterschriebenAm', 'stornoUnterschriebenAm'].forEach(function (n) { f.elements[n].value = heute(); });
+          });
+          f.addEventListener('submit', function (ev) {
+            ev.preventDefault(); if (!pruefen(f)) return;
+            var neu = {
+              kundinId: kundinId, fotoDokumentation: wert(f, 'fotoDokumentation'), veroeffentlichung: wert(f, 'veroeffentlichung'),
+              instagramName: wert(f, 'veroeffentlichung') === 'ja' ? wert(f, 'instagramName') : '',
+              widerrufenAm: wert(f, 'widerrufenAm'),
+              datenschutzUnterschriebenAm: wert(f, 'datenschutzUnterschriebenAm'),
+              einverstaendnisUnterschriebenAm: wert(f, 'einverstaendnisUnterschriebenAm'),
+              stornoUnterschriebenAm: wert(f, 'stornoUnterschriebenAm')
+            };
+            DB.put('einwilligungen', neu).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+          });
+        }
+      };
+    });
+  }
+
+  /* ---------- Naturwimpernbefund ---------- */
+  function viewBefund(kundinId) {
+    return Promise.all([DB.get('kundinnen', kundinId), DB.get('befunde', kundinId)]).then(function (r) {
+      var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
+      var b = r[1] || {};
+      var html = '<form id="form" novalidate><div class="karte"><p class="leise">' + esc(name(k)) + '</p>' +
+        fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true }) +
+        '<h3>Länge in mm</h3><div class="zwei">' +
+        fText('laengeInnen', 'Innen', zeigeZahl(b.laengeInnen), { zahl: true }) +
+        fText('laengeMitte', 'Mitte', zeigeZahl(b.laengeMitte), { zahl: true }) + '</div>' +
+        '<div class="zwei">' + fText('laengeAussen', 'Außen', zeigeZahl(b.laengeAussen), { zahl: true }) + '<div></div></div>' +
+        fWahl('merkmale', 'Merkmale', MERKMALE, b.merkmale, { mehrfach: true }) +
+        fText('sonstiges', 'Sonstiges', b.sonstiges) +
+        fText('augenform', 'Augenform', b.augenform) +
+        '</div><button class="knopf voll" type="submit">Speichern</button>' +
+        (r[1] ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Befund löschen</button></div>' : '') + '</form>';
+      return {
+        titel: 'Naturwimpern', zurueck: '/kundin/' + kundinId, html: html,
+        nach: function (el) {
+          var f = $('#form', el);
+          f.addEventListener('submit', function (ev) {
+            ev.preventDefault(); if (!pruefen(f)) return;
+            var neu = {
+              kundinId: kundinId, datum: wert(f, 'datum'),
+              laengeInnen: zahl(wert(f, 'laengeInnen')), laengeMitte: zahl(wert(f, 'laengeMitte')), laengeAussen: zahl(wert(f, 'laengeAussen')),
+              merkmale: werte(f, 'merkmale'), sonstiges: wert(f, 'sonstiges'), augenform: wert(f, 'augenform')
+            };
+            DB.put('befunde', neu).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+          });
+          var l = $('#loeschen', el);
+          if (l) l.addEventListener('click', function () {
+            if (!confirm('Naturwimpernbefund löschen?')) return;
+            DB.del('befunde', kundinId).then(function () { toast('Gelöscht.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+          });
+        }
+      };
+    });
+  }
+
+  /* ---------- Behandlung (inkl. Termin und Fotos) ---------- */
+  function verkleinern(file, max, typ, qualitaet) {
+    var u = URL.createObjectURL(file);
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('Das Bild konnte nicht gelesen werden.')); };
+      img.src = u;
+    }).then(function (img) {
+      var w = img.naturalWidth, h = img.naturalHeight, f = Math.min(1, max / Math.max(w, h));
+      w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f));
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var g = c.getContext('2d');
+      if (typ === 'image/jpeg') { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); }
+      g.drawImage(img, 0, 0, w, h);
+      return new Promise(function (resolve, reject) {
+        c.toBlob(function (b) { if (b) resolve(b); else reject(new Error('Das Bild konnte nicht verkleinert werden.')); }, typ, qualitaet);
+      });
+    }).then(function (b) { URL.revokeObjectURL(u); return b; }, function (e) { URL.revokeObjectURL(u); throw e; });
+  }
+
+  function fotoOverlay(foto, onLoeschen) {
+    var ov = document.createElement('div'); ov.className = 'overlay';
+    ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Foto');
+    ov.innerHTML = '<div class="leiste"><button type="button" data-zu>Schließen</button><span>' + esc(foto.kategorie) + ' · ' + esc(fmt(foto.datum)) +
+      '</span><button type="button" data-weg>Löschen</button></div><div class="bild"><img alt="' + esc(foto.kategorie) + '"></div>';
+    var u = URL.createObjectURL(foto.bild);
+    $('img', ov).src = u;
+    function zu() { URL.revokeObjectURL(u); ov.remove(); }
+    $('[data-zu]', ov).onclick = zu;
+    $('[data-weg]', ov).onclick = function () { if (confirm('Dieses Foto löschen?')) { zu(); onLoeschen(); } };
+    document.body.appendChild(ov);
+  }
+
+  function viewBehandlung(kundinId, id) {
+    return (id ? DB.get('behandlungen', id) : Promise.resolve(null)).then(function (b) {
+      if (id && !b) { ersetze('/kundinnen'); return null; }
+      b = b || {}; kundinId = kundinId || b.kundinId;
+      var bid = b.id || uid();
+      return Promise.all([DB.get('kundinnen', kundinId), DB.get('einwilligungen', kundinId), id ? DB.by('fotos', 'behandlungId', id) : Promise.resolve([])]).then(function (r) {
+        var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
+        var erlaubt = fotoErlaubt(r[1]);
+        var fotos = r[2].map(function (f) { return { f: f, neu: false }; });
+        var html = '<form id="form" novalidate><div class="karte"><p class="leise">' + esc(name(k)) + '</p>' +
+          fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true, hilfe: 'Ein Datum in der Zukunft wird als geplanter Termin geführt.' }) +
+          fWahl('art', 'Behandlung', ARTEN, b.art, { pflicht: true }) +
+          '<div data-nur="wimpern"><div class="zwei">' + fText('padTyp', 'Pad-Typ', b.padTyp) + fText('groesse', 'Größe', b.groesse) + '</div></div>' +
+          '<div data-nur="lifting">' + fText('lotionen', 'Lotionen', b.lotionen) +
+          '<div class="zwei">' + fText('lotion1Min', 'Lotion 1 (Min.)', zeigeZahl(b.lotion1Min), { zahl: true }) +
+          fText('lotion2Min', 'Lotion 2 (Min.)', zeigeZahl(b.lotion2Min), { zahl: true }) + '</div>' +
+          fText('farbe', 'Farbe', b.farbe) +
+          '<div class="zwei">' + fText('luftfeuchtigkeitProzent', 'Luftfeuchtigkeit (LF %)', zeigeZahl(b.luftfeuchtigkeitProzent), { zahl: true }) +
+          fText('raumtemperaturC', 'Raumtemperatur (°C)', zeigeZahl(b.raumtemperaturC), { zahl: true }) + '</div>' +
+          fWahl('lotionZonen', 'Lotion-Zonen', ZONEN, b.lotionZonen, { mehrfach: true, vorl: true }) + '</div>' +
+          '<div data-nur="makeup">' + fText('look', 'Look', b.look, { vorl: true }) + fText('augenform', 'Augenform', b.augenform, { vorl: true }) + '</div>' +
+          fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) + '</div>' +
+          '<div class="karte"><h2>Fotos</h2>' +
+          fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, 'M5-Screenshot', { gesperrt: erlaubt ? [] : ['Vorher', 'Nachher', 'Sonstiges'],
+            hilfe: erlaubt ? '' : 'Vorher-, Nachher- und sonstige Fotos nur mit Einwilligung zur Foto-Dokumentation.' }) +
+          '<input type="file" id="fotoDatei" accept="image/*" multiple class="hidden">' +
+          '<button type="button" class="knopf zweit voll" id="fotoNeu">+ Foto hinzufügen</button>' +
+          '<div class="fotos" id="fotos" style="margin-top:12px"></div></div>' +
+          '<button class="knopf voll" type="submit">Speichern</button>' +
+          (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Behandlung löschen</button></div>' : '') + '</form>';
+
+        return {
+          titel: id ? (b.datum >= heute() ? 'Termin' : 'Behandlung') : 'Neue Behandlung', zurueck: '/kundin/' + kundinId, html: html,
+          nach: function (el) {
+            var f = $('#form', el);
+            function sichtbarkeit() {
+              var art = wert(f, 'art');
+              $$('[data-nur]', f).forEach(function (s) {
+                var n = s.getAttribute('data-nur');
+                var an = n === 'wimpern' ? art === 'Wimpernlifting' : n === 'lifting' ? (art === 'Wimpernlifting' || art === 'Augenbrauenlifting') : art === 'Make-up';
+                s.classList.toggle('hidden', !an);
+              });
+            }
+            $$('input[name=art]', f).forEach(function (i) { i.addEventListener('change', sichtbarkeit); });
+            sichtbarkeit();
+
+            function zeigeFotos() {
+              var box = $('#fotos', f);
+              box.innerHTML = fotos.length ? '' : '<p class="leise" style="grid-column:1/-1">Noch keine Fotos.</p>';
+              fotos.forEach(function (eintrag, i) {
+                var btn = document.createElement('button'); btn.type = 'button';
+                btn.innerHTML = '<img alt="' + esc(eintrag.f.kategorie) + '" src="' + url(eintrag.f.bild) + '"><span class="kat">' + esc(eintrag.f.kategorie) + (eintrag.neu ? ' · neu' : '') + '</span>';
+                btn.onclick = function () {
+                  fotoOverlay(eintrag.f, function () {
+                    (eintrag.neu ? Promise.resolve() : DB.del('fotos', eintrag.f.id)).then(function () {
+                      fotos.splice(i, 1); zeigeFotos(); toast('Foto gelöscht.');
+                    }).catch(fehler);
+                  });
+                };
+                box.appendChild(btn);
+              });
+            }
+            zeigeFotos();
+            var datei = $('#fotoDatei', f);
+            $('#fotoNeu', f).onclick = function () { datei.click(); };
+            datei.addEventListener('change', function () {
+              var kat = wert(f, 'fotoKat') || 'M5-Screenshot', dateien = Array.prototype.slice.call(datei.files || []);
+              datei.value = '';
+              dateien.reduce(function (kette, file) {
+                return kette.then(function () { return verkleinern(file, 1600, 'image/jpeg', 0.85); }).then(function (blob) {
+                  var foto = { id: uid(), kundinId: kundinId, behandlungId: bid, kategorie: kat, bild: blob, datum: heute() };
+                  if (id) return DB.put('fotos', foto).then(function () { fotos.push({ f: foto, neu: false }); });
+                  fotos.push({ f: foto, neu: true });
+                });
+              }, Promise.resolve()).then(function () {
+                zeigeFotos(); if (dateien.length) toast(id ? 'Foto gespeichert.' : 'Foto wird mit der Behandlung gespeichert.');
+              }).catch(fehler);
+            });
+
+            f.addEventListener('submit', function (ev) {
+              ev.preventDefault(); if (!pruefen(f)) return;
+              var art = wert(f, 'art'), wl = art === 'Wimpernlifting', lift = wl || art === 'Augenbrauenlifting', mu = art === 'Make-up';
+              var neu = {
+                id: bid, kundinId: kundinId, datum: wert(f, 'datum'), art: art,
+                padTyp: wl ? wert(f, 'padTyp') : '', groesse: wl ? wert(f, 'groesse') : '',
+                lotionen: lift ? wert(f, 'lotionen') : '', lotion1Min: lift ? zahl(wert(f, 'lotion1Min')) : null, lotion2Min: lift ? zahl(wert(f, 'lotion2Min')) : null,
+                farbe: lift ? wert(f, 'farbe') : '', luftfeuchtigkeitProzent: lift ? zahl(wert(f, 'luftfeuchtigkeitProzent')) : null,
+                raumtemperaturC: lift ? zahl(wert(f, 'raumtemperaturC')) : null, lotionZonen: lift ? werte(f, 'lotionZonen') : [],
+                look: mu ? wert(f, 'look') : '', augenform: mu ? wert(f, 'augenform') : '',
+                ergebnisAnmerkung: wert(f, 'ergebnisAnmerkung')
+              };
+              var neueFotos = fotos.filter(function (e) { return e.neu; });
+              DB.put('behandlungen', neu).then(function () {
+                return Promise.all(neueFotos.map(function (e) { return DB.put('fotos', e.f); }));
+              }).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+            });
+            var l = $('#loeschen', el);
+            if (l) l.addEventListener('click', function () {
+              if (!confirm('Diese Behandlung mit allen Fotos löschen?')) return;
+              DB.deleteBehandlung(bid).then(function () { toast('Gelöscht.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+            });
+          }
+        };
+      });
+    });
+  }
+
+  /* ---------- Termine ---------- */
+  function viewTermine() {
+    return termineMitKundin().then(function (d) {
+      var html = '<p class="leise">Termine sind Behandlungen mit einem Datum ab heute. Neuer Termin: Kundin öffnen → Behandlungen → „+ Neu“ und ein künftiges Datum wählen.</p>';
+      if (!d.termine.length) html += '<div class="karte"><p class="leer">Keine geplanten Termine.</p></div>';
+      var monat = '';
+      var gruppen = [];
+      d.termine.forEach(function (t) {
+        var m = parseISO(t.b.datum).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+        if (m !== monat) { gruppen.push({ titel: m, eintraege: [] }); monat = m; }
+        gruppen[gruppen.length - 1].eintraege.push(t);
+      });
+      gruppen.forEach(function (g) {
+        html += '<div class="karte"><h3>' + esc(g.titel) + '</h3><ul class="liste">' + g.eintraege.map(terminZeile).join('') + '</ul></div>';
+      });
+      return { titel: 'Termine', html: html };
+    });
+  }
+
+  /* ---------- Einstellungen ---------- */
+  function sicherungErstellen() {
+    return DB.exportAll().then(function (daten) {
+      var dateiname = 'vs-crm-sicherung-' + heute() + '.json';
+      var blob = new Blob([JSON.stringify(daten)], { type: 'application/json' });
+      var mobil = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+      var datei = null;
+      try { datei = new File([blob], dateiname, { type: 'application/json' }); } catch (e) { datei = null; }
+      if (mobil && datei && navigator.canShare && navigator.canShare({ files: [datei] })) {
+        return navigator.share({ files: [datei], title: dateiname }).then(function () { return true; }, function (e) {
+          if (e && e.name === 'AbortError') return false; throw e;
+        });
+      }
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = dateiname;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      return true;
+    }).then(function (ok) {
+      if (!ok) return false;
+      return einstellungen().then(function (e) { e.letzteSicherungAm = new Date().toISOString(); return DB.put('einstellungen', e); }).then(function () { return true; });
+    });
+  }
+
+  function viewEinstellungen() {
+    return Promise.all([einstellungen()].concat(DB.stores.map(function (s) { return DB.count(s); }))).then(function (r) {
+      var e = r[0], anzahl = {};
+      DB.stores.forEach(function (s, i) { anzahl[s] = r[i + 1]; });
+      var logoSrc = e.logo ? url(e.logo) : 'assets/platzhalter/logo.svg';
+      var kugelSrc = e.discokugel ? url(e.discokugel) : 'assets/platzhalter/discokugel.svg';
+      var html =
+        '<form id="marke" novalidate class="karte"><h2>Erscheinungsbild</h2><p class="leise">Diese Angaben werden nur auf diesem Gerät gespeichert.</p>' +
+        fText('studioName', 'Studioname', e.studioName) +
+        fText('claim', 'Claim', e.claim) +
+        '<button class="knopf voll" type="submit">Texte speichern</button>' +
+        '<div class="zwei" style="margin-top:16px">' +
+        '<div><div class="label" style="font-weight:600;font-size:14px;margin-bottom:6px">Logo</div><div class="bildbox"><img src="' + esc(logoSrc) + '" alt="Logo"></div><div class="knopfreihe">' +
+        '<button type="button" class="knopf zweit" data-bild="logo">Wählen</button>' + (e.logo ? '<button type="button" class="knopf gefahr" data-weg="logo">Entfernen</button>' : '') + '</div></div>' +
+        '<div><div class="label" style="font-weight:600;font-size:14px;margin-bottom:6px">Discokugel</div><div class="bildbox"><img src="' + esc(kugelSrc) + '" alt=""></div><div class="knopfreihe">' +
+        '<button type="button" class="knopf zweit" data-bild="discokugel">Wählen</button>' + (e.discokugel ? '<button type="button" class="knopf gefahr" data-weg="discokugel">Entfernen</button>' : '') + '</div></div>' +
+        '</div><input type="file" id="bildDatei" accept="image/*" class="hidden"></form>' +
+
+        '<div class="karte"><h2>Sicherung</h2><p>Letzte Sicherung: <strong>' + esc(e.letzteSicherungAm ? fmtZeit(e.letzteSicherungAm) : 'noch keine') + '</strong></p>' +
+        '<p class="leise">Die Sicherung enthält alle Daten inklusive Fotos als JSON-Datei. Auf dem iPhone „In Dateien sichern“ wählen. Die Datei ist nicht verschlüsselt – bitte sicher aufbewahren.</p>' +
+        '<button type="button" class="knopf voll" id="sichern">Sicherung erstellen</button>' +
+        '<input type="file" id="sicherungDatei" accept=".json,application/json" class="hidden">' +
+        '<div class="knopfreihe"><button type="button" class="knopf zweit" id="wiederherstellen">Sicherung wiederherstellen</button></div></div>' +
+
+        (DB.demo ? '<div class="karte hinweis warn"><h2>Vorschau-Modus</h2><p>Sie sehen Beispieldaten. Sie liegen getrennt von den echten Daten.</p>' +
+          '<button type="button" class="knopf zweit voll" id="demoReset">Beispieldaten zurücksetzen</button></div>' : '') +
+
+        '<div class="karte"><h2>Info</h2><dl class="daten">' +
+        '<dt>Kundinnen</dt><dd>' + anzahl.kundinnen + '</dd><dt>Behandlungen</dt><dd>' + anzahl.behandlungen + '</dd><dt>Fotos</dt><dd>' + anzahl.fotos + '</dd>' +
+        '<dt>Speicher</dt><dd id="speicher">wird ermittelt …</dd><dt>Version</dt><dd>' + APP_VERSION + '</dd></dl>' +
+        '<p class="fusszeile">Schriften: Mazius Display von Collletttivo (Alberto Casagrande, Luigi Gorlero, Nunzio Mazzaferro) · Great Vibes · Montserrat – jeweils SIL Open Font License 1.1</p></div>';
+
+      return {
+        titel: 'Einstellungen', html: html,
+        nach: function (el) {
+          var fm = $('#marke', el);
+          fm.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            einstellungen().then(function (x) { x.studioName = wert(fm, 'studioName'); x.claim = wert(fm, 'claim'); return DB.put('einstellungen', x); })
+              .then(function () { toast('Gespeichert.'); render(); }).catch(fehler);
+          });
+          var bildDatei = $('#bildDatei', el), ziel = null;
+          $$('[data-bild]', el).forEach(function (b) { b.onclick = function () { ziel = b.getAttribute('data-bild'); bildDatei.click(); }; });
+          bildDatei.addEventListener('change', function () {
+            var file = bildDatei.files && bildDatei.files[0]; bildDatei.value = '';
+            if (!file || !ziel) return;
+            var job = file.type === 'image/svg+xml' ? Promise.resolve(file.slice(0, file.size, 'image/svg+xml')) : verkleinern(file, 800, 'image/png');
+            job.then(function (blob) { return einstellungen().then(function (x) { x[ziel] = blob; return DB.put('einstellungen', x); }); })
+              .then(function () { toast('Bild gespeichert.'); render(); }).catch(fehler);
+          });
+          $$('[data-weg]', el).forEach(function (b) {
+            b.onclick = function () {
+              var n = b.getAttribute('data-weg');
+              einstellungen().then(function (x) { delete x[n]; return DB.put('einstellungen', x); }).then(function () { toast('Entfernt.'); render(); }).catch(fehler);
+            };
+          });
+
+          $('#sichern', el).onclick = function () {
+            sicherungErstellen().then(function (ok) { if (ok) { toast('Sicherung erstellt.'); render(); } }).catch(fehler);
+          };
+          var sd = $('#sicherungDatei', el);
+          $('#wiederherstellen', el).onclick = function () { sd.click(); };
+          sd.addEventListener('change', function () {
+            var file = sd.files && sd.files[0]; sd.value = '';
+            if (!file) return;
+            file.text().then(function (t) {
+              var obj; try { obj = JSON.parse(t); } catch (x) { throw new Error('Die Datei ist keine gültige Sicherung dieser App.'); }
+              if (!obj || obj.format !== 'vs-crm-sicherung') throw new Error('Die Datei ist keine gültige Sicherung dieser App.');
+              var n = (obj.daten && obj.daten.kundinnen || []).length;
+              if (!confirm('Sicherung vom ' + fmtZeit(obj.erstelltAm) + ' mit ' + n + ' Kundin(nen) wiederherstellen?\n\nAlle aktuellen Daten auf diesem Gerät werden dabei ersetzt.')) return false;
+              return DB.importAll(obj).then(function () { return true; });
+            }).then(function (ok) { if (ok) { toast('Sicherung wiederhergestellt.'); render(); } }).catch(fehler);
+          });
+
+          var dr = $('#demoReset', el);
+          if (dr) dr.onclick = function () {
+            if (!confirm('Beispieldaten zurücksetzen?')) return;
+            Promise.all(DB.stores.map(function (s) { return DB.clear(s); })).then(beispieldaten).then(function () { toast('Zurückgesetzt.'); render(); }).catch(fehler);
+          };
+
+          var sp = $('#speicher', el);
+          var teile = [];
+          var p1 = navigator.storage && navigator.storage.estimate ? navigator.storage.estimate().then(function (x) {
+            teile[0] = (x.usage / 1048576).toFixed(1).replace('.', ',') + ' MB belegt';
+          }) : Promise.resolve();
+          var p2 = navigator.storage && navigator.storage.persisted ? navigator.storage.persisted().then(function (p) {
+            teile[1] = p ? 'dauerhaft geschützt' : 'nicht dauerhaft geschützt';
+          }) : Promise.resolve();
+          Promise.all([p1, p2]).then(function () { sp.textContent = teile.filter(Boolean).join(' · ') || 'unbekannt'; }, function () { sp.textContent = 'unbekannt'; });
+        }
+      };
+    });
+  }
+
+  /* ---------- Beispieldaten (nur Vorschau-Modus, frei erfunden) ---------- */
+  function beispielbild(text, farbe1, farbe2) {
+    return new Promise(function (resolve) {
+      var c = document.createElement('canvas'); c.width = 600; c.height = 600;
+      var g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 600, 600);
+      gr.addColorStop(0, farbe1); gr.addColorStop(1, farbe2);
+      g.fillStyle = gr; g.fillRect(0, 0, 600, 600);
+      g.fillStyle = '#F3F0EC'; g.font = '600 44px sans-serif'; g.textAlign = 'center';
+      g.fillText(text, 300, 310);
+      c.toBlob(function (b) { resolve(b); }, 'image/jpeg', 0.85);
+    });
+  }
+
+  function beispieldaten() {
+    var h = heute(), j = new Date().getFullYear();
+    function geb(jahr, inTagen) { var d = parseISO(addDays(h, inTagen)); return jahr + '-' + pad(d.getMonth() + 1) + '-' + pad(Math.min(d.getDate(), 28)); }
+    var anna = { id: uid(), vorname: 'Anna', nachname: 'Muster', geburtsdatum: geb(j - 34, 6), notizen: 'Empfindliche Augen – Lotion kürzer einwirken lassen.', angelegtAm: new Date().toISOString() };
+    var lena = { id: uid(), vorname: 'Lena', nachname: 'Beispiel', geburtsdatum: geb(j - 27, 120), notizen: '', angelegtAm: new Date().toISOString() };
+    var mia = { id: uid(), vorname: 'Mia', nachname: 'Probe', geburtsdatum: geb(j - 41, 200), notizen: 'Neukundin, Erstberatung geplant.', angelegtAm: new Date().toISOString() };
+    var bAnna1 = { id: uid(), kundinId: anna.id, datum: addDays(h, -42), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 8, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 45, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'], look: '', augenform: '', ergebnisAnmerkung: 'Schöner Schwung, gut gehalten.' };
+    var bAnna2 = { id: uid(), kundinId: anna.id, datum: addDays(h, 10), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: '', augenform: '', ergebnisAnmerkung: '' };
+    var bLena1 = { id: uid(), kundinId: lena.id, datum: addDays(h, -14), art: 'Augenbrauenlifting', padTyp: '', groesse: '', lotionen: 'Set B', lotion1Min: 6, lotion2Min: 5, farbe: 'Dunkelbraun', luftfeuchtigkeitProzent: 50, raumtemperaturC: 21.5, lotionZonen: ['Innen'], look: '', augenform: '', ergebnisAnmerkung: '' };
+    var bLena2 = { id: uid(), kundinId: lena.id, datum: addDays(h, 3), art: 'Make-up', padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: 'Natürlich', augenform: 'Mandelform', ergebnisAnmerkung: 'Hochzeitsgast' };
+    var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, 21), art: 'Hautanalyse', ergebnisAnmerkung: '' };
+    var puts = [
+      DB.put('kundinnen', anna), DB.put('kundinnen', lena), DB.put('kundinnen', mia),
+      DB.put('behandlungen', bAnna1), DB.put('behandlungen', bAnna2), DB.put('behandlungen', bLena1), DB.put('behandlungen', bLena2), DB.put('behandlungen', bMia1),
+      DB.put('anamnesen', { id: uid(), kundinId: anna.id, datum: addDays(h, -42), vorherWimpernlifting: 'nein', vorherBrauenlifting: 'nein', allergien: 'ja', allergienText: 'Heuschnupfen', kreislaufEpilepsieDiabetesPanik: 'nein' }),
+      DB.put('anamnesen', { id: uid(), kundinId: mia.id, datum: h, vorherWimpernlifting: 'ja', vorherBrauenlifting: 'nein', allergien: 'nein', allergienText: '', kreislaufEpilepsieDiabetesPanik: 'nein' }),
+      DB.put('einwilligungen', { kundinId: anna.id, fotoDokumentation: 'ja', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: addDays(h, -42), einverstaendnisUnterschriebenAm: addDays(h, -42), stornoUnterschriebenAm: addDays(h, -42) }),
+      DB.put('einwilligungen', { kundinId: lena.id, fotoDokumentation: 'nein', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: addDays(h, -14), einverstaendnisUnterschriebenAm: addDays(h, -14), stornoUnterschriebenAm: addDays(h, -14) }),
+      DB.put('befunde', { kundinId: anna.id, datum: addDays(h, -42), laengeInnen: 6, laengeMitte: 8.5, laengeAussen: 7, merkmale: ['fein', 'gerade'], sonstiges: '', augenform: 'Schlupflid' })
+    ];
+    return Promise.all(puts).then(function () {
+      return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('M5', '#82766F', '#211D1D')]);
+    }).then(function (b) {
+      return Promise.all([
+        DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Vorher', bild: b[0], datum: bAnna1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Nachher', bild: b[1], datum: bAnna1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: lena.id, behandlungId: bLena1.id, kategorie: 'M5-Screenshot', bild: b[2], datum: bLena1.datum })
+      ]);
+    }).then(function () {
+      return einstellungen().then(function (e) { e.demoGeladen = true; return DB.put('einstellungen', e); });
+    });
+  }
+
+  /* ---------- Start ---------- */
+  function start() {
+    inhalt = $('#inhalt');
+    if (DB.demo) $('#demo-band').classList.remove('hidden');
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    var lokal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || lokal)) {
+      navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('Offline-Modus nicht verfügbar', e); });
+    }
+    var vorbereitung = DB.demo ? einstellungen().then(function (e) { if (!e.demoGeladen) return beispieldaten(); }) : Promise.resolve();
+    vorbereitung.catch(fehler).then(function () {
+      window.addEventListener('hashchange', render);
+      render();
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
