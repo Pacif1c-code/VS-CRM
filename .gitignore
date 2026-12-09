@@ -14,7 +14,7 @@ backup*
 *.ttf
 *.woff
 *.woff2
-# Freigegeben (SIL OFL, Lizenztexte liegen bei): Cormorant, Great Vibes, Montserrat
+# Freigegeben (SIL OFL, Lizenztexte liegen bei): Mazius Display, Great Vibes, Montserrat
 !assets/fonts/*.woff2
 
 # System

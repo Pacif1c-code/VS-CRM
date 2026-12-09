@@ -9,14 +9,14 @@
   <meta name="theme-color" content="#F3F0EC">
   <style>
     /* Schriften lokal eingebunden (offline), Lizenz: SIL OFL 1.1 – siehe assets/fonts/OFL-*.txt */
-    @font-face { font-family: "Cormorant"; font-weight: 500; font-display: swap;
-                 src: url("assets/fonts/cormorant-500.woff2") format("woff2"); }
+    @font-face { font-family: "Mazius Display"; font-weight: 400; font-display: swap;
+                 src: url("assets/fonts/mazius-display-regular.woff2") format("woff2"); }
     @font-face { font-family: "Great Vibes"; font-weight: 400; font-display: swap;
                  src: url("assets/fonts/great-vibes-400.woff2") format("woff2"); }
     @font-face { font-family: "Montserrat"; font-weight: 100 900; font-display: swap;
                  src: url("assets/fonts/montserrat-variable.woff2") format("woff2"); }
     :root {
-      --font-headline: "Cormorant", Georgia, serif;     /* statt Mazius Display (F20: A) */
+      --font-headline: "Mazius Display", Georgia, serif; /* Brand Board, SIL OFL (F26) */
       --font-akzent: "Great Vibes", cursive;             /* statt Golden Hope Upright (F20: C) */
       --font-text: "Montserrat", -apple-system, sans-serif;
       --creme: #F3F0EC; --greige: #B6AAA0; --taupe: #82766F;
@@ -37,8 +37,9 @@
     .logo { width: min(80vw, 320px); height: auto; }
     .kugel { width: 96px; height: 96px; }
     .sub { color: var(--beere); letter-spacing: 0.3em; font-size: 0.8rem; text-transform: uppercase; margin: 0; font-weight: 600; }
-    .titel { font-family: var(--font-headline); font-weight: 500; font-size: 2rem; letter-spacing: 0.05em; text-transform: uppercase; margin: 0; }
+    .titel { font-family: var(--font-headline); font-weight: 400; font-size: 2rem; letter-spacing: 0.05em; text-transform: uppercase; margin: 0; }
     .claim { font-family: var(--font-akzent); color: var(--beere); font-size: 1.8rem; margin: 0; }
+    .nachweis { font-size: 0.7rem; color: var(--taupe); max-width: 28rem; margin: 1rem 0 0; }
   </style>
 </head>
 <body>
@@ -51,6 +52,8 @@
     <!-- PLATZHALTER Claim: Markentexte werden nicht im Code gespeichert (NF-11) -->
     <p class="claim">Claim</p>
     <p class="sub">VS-CRM · in Entwicklung</p>
+    <!-- Schriftnachweis (vom Hersteller erbeten; Lizenztexte in assets/fonts/) -->
+    <p class="nachweis">Schriften: Mazius Display von Collletttivo (Alberto Casagrande, Luigi Gorlero, Nunzio Mazzaferro) · Great Vibes · Montserrat – jeweils SIL Open Font License 1.1</p>
   </main>
 </body>
 </html>
