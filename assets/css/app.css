@@ -249,9 +249,16 @@ details.jahr[open] > summary { margin-bottom: 12px; }
 .gesicht .slotbox { position: relative; }
 .gesicht .slotbox .slot { width: 100%; }
 .gesicht .slot .kamera { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--beere); font-size: 13px; font-weight: 600; padding-bottom: 18px; }
-.gesicht .slot .kamera svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
-.gesicht .weg {
+.kamera-ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; vertical-align: -5px; }
+.gesicht .slot .kamera .kamera-ico { width: 30px; height: 30px; stroke-width: 1.6; }
+.weg, .fotos .weg {
   position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; border-radius: 50%; border: 0; padding: 0;
   background: rgba(33, 29, 29, .72); color: var(--weiss); font: 600 24px/1 var(--font-text); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
+.fotobox { position: relative; }
+.fotobox > button:first-child { width: 100%; }
+.knopf .kamera-ico { margin-right: 4px; }
+.knopfreihe [data-kamera] { flex: 0 0 56px; padding: 0; }
+.knopfreihe [data-kamera] .kamera-ico { margin: 0; }
+.knopfreihe [data-bild] { flex: 1 1 0; min-width: 0; padding: 0 12px; }

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '9.1.1.0';
+  var APP_VERSION = '9.1.2.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
@@ -29,6 +29,7 @@
   };
   /* Karteikartenfotos der Hautanalyse – immer erlaubt (F33) */
   var GESICHT = [['Gesicht links', 'Linke Seite'], ['Gesicht vorne', 'Vorne'], ['Gesicht rechts', 'Rechte Seite']];
+  var KAMERA_SVG = '<svg class="kamera-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   function istGesichtsfoto(kat) { return GESICHT.some(function (g) { return g[0] === kat; }); }
   var SICHERUNG_TAGE = 180;
   var DEMO_STAND = 6; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
@@ -737,7 +738,9 @@
           fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, FOTO_KATEGORIEN[0]) +
           '<div class="leise hidden" id="fotoHinweis" style="margin:-8px 0 12px"></div>' +
           '<input type="file" id="fotoDatei" accept="image/*" multiple class="hidden">' +
-          '<button type="button" class="knopf zweit voll" id="fotoNeu">+ Foto hinzufügen</button>' +
+          '<input type="file" id="fotoKamera" accept="image/*" capture="environment" class="hidden">' +
+          '<div class="knopfreihe"><button type="button" class="knopf" id="fotoAufnehmen">' + KAMERA_SVG + ' Aufnehmen</button>' +
+          '<button type="button" class="knopf zweit" id="fotoNeu">Aus Fotos wählen</button></div>' +
           '<div class="fotos" id="fotos" style="margin-top:12px"></div></div>' +
           '<button class="knopf voll nur-frei" type="submit">Speichern</button>' +
           (id ? '<div class="knopfreihe" data-s="7"><button class="knopf gefahr" type="button" id="loeschen">Termin löschen</button></div>' : '') +
@@ -827,12 +830,12 @@
             f.elements.h_prio1.addEventListener('change', leitfadenFuellen);
             f.elements.h_prio2.addEventListener('change', leitfadenFuellen);
             prioAbgleich();
-            /* Foto-Kategorien je nach Einwilligung der gewählten Kundin */
             /* Allgemeine Fotos nur mit Einwilligung zur Foto-Dokumentation; Karteikartenfotos immer (F33) */
             function kundinAbhaengig() {
               var kid = aktuelleKundin(), erlaubt = fotoErlaubt(ewm[kid]);
               $$('input[name=fotoKat]', f).forEach(function (i) { i.disabled = !erlaubt; });
               $('#fotoNeu', f).disabled = !erlaubt;
+              $('#fotoAufnehmen', f).disabled = !erlaubt;
               var hw = $('#fotoHinweis', f);
               hw.textContent = !kid ? 'Bitte zuerst die Kundin wählen.' :
                 'Keine Einwilligung zur Foto-Dokumentation – hier sind keine Fotos möglich.' + (wert(f, 'art') === 'Hautanalyse' ? ' Karteikartenfotos (Schritt 4) sind trotzdem erlaubt.' : '');
@@ -863,7 +866,9 @@
                 var btn = document.createElement('button'); btn.type = 'button';
                 btn.innerHTML = '<img alt="' + esc(eintrag.f.kategorie) + '" src="' + url(eintrag.f.bild) + '"><span class="kat">' + esc(eintrag.f.kategorie) + (eintrag.neu ? ' · neu' : '') + '</span>';
                 btn.onclick = function () { fotoLoeschen(eintrag); };
-                box.appendChild(btn);
+                var platz = document.createElement('div'); platz.className = 'fotobox';
+                platz.appendChild(btn); platz.appendChild(wegKnopf(eintrag, eintrag.f.kategorie));
+                box.appendChild(platz);
               });
               zeigeGesicht();
             }
@@ -877,27 +882,28 @@
                 var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'slot';
                 btn.setAttribute('aria-label', e ? g[1] + ' ansehen' : g[1] + ' aufnehmen');
                 btn.innerHTML = (e ? '<img alt="' + esc(g[1]) + '" src="' + url(e.f.bild) + '">' :
-                  '<span class="kamera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Aufnehmen</span>') +
+                  '<span class="kamera">' + KAMERA_SVG + 'Aufnehmen</span>') +
                   '<span class="kat">' + esc(g[1]) + (e && e.neu ? ' · neu' : '') + '</span>';
                 btn.onclick = function () {
                   if (e) fotoLoeschen(e);
                   else { gesichtZiel = g[0]; gesichtDatei.click(); }
                 };
                 platz.appendChild(btn);
-                /* „X“: Foto sofort entfernen, um es neu aufzunehmen. Ältere, bereits gespeicherte Fotos nur nach Rückfrage. */
-                if (e) {
-                  var weg = document.createElement('button'); weg.type = 'button'; weg.className = 'weg';
-                  weg.setAttribute('aria-label', g[1] + ' entfernen'); weg.textContent = '×';
-                  weg.onclick = function () {
-                    if (!e.neu && !e.sitzung && !confirm('Dieses gespeicherte Foto löschen?')) return;
-                    (e.neu ? Promise.resolve() : DB.del('fotos', e.f.id)).then(function () {
-                      fotos.splice(fotos.indexOf(e), 1); zeigeFotos(); toast('Foto entfernt.');
-                    }).catch(fehler);
-                  };
-                  platz.appendChild(weg);
-                }
+                if (e) platz.appendChild(wegKnopf(e, g[1]));
                 box.appendChild(platz);
               });
+            }
+            /* „×“ an jedem Foto: sofort entfernen, um es neu aufzunehmen. Fotos aus früheren Sitzungen nur nach Rückfrage. */
+            function wegKnopf(e, text) {
+              var weg = document.createElement('button'); weg.type = 'button'; weg.className = 'weg';
+              weg.setAttribute('aria-label', text + ' entfernen'); weg.textContent = '×';
+              weg.onclick = function () {
+                if (!e.neu && !e.sitzung && !confirm('Dieses gespeicherte Foto löschen?')) return;
+                (e.neu ? Promise.resolve() : DB.del('fotos', e.f.id)).then(function () {
+                  fotos.splice(fotos.indexOf(e), 1); zeigeFotos(); toast('Foto entfernt.');
+                }).catch(fehler);
+              };
+              return weg;
             }
             function fotosHinzufuegen(dateien, kat) {
               return dateien.reduce(function (kette, file) {
@@ -911,12 +917,16 @@
               }).catch(fehler);
             }
             zeigeFotos();
-            var datei = $('#fotoDatei', f);
+            /* Allgemeine Fotos: wahlweise Kamera oder Fotomediathek */
+            var datei = $('#fotoDatei', f), kamera = $('#fotoKamera', f);
             $('#fotoNeu', f).onclick = function () { datei.click(); };
-            datei.addEventListener('change', function () {
-              var kat = wert(f, 'fotoKat') || FOTO_KATEGORIEN[0], dateien = Array.prototype.slice.call(datei.files || []);
-              datei.value = '';
-              fotosHinzufuegen(dateien, kat);
+            $('#fotoAufnehmen', f).onclick = function () { kamera.click(); };
+            [datei, kamera].forEach(function (inp) {
+              inp.addEventListener('change', function () {
+                var kat = wert(f, 'fotoKat') || FOTO_KATEGORIEN[0], dateien = Array.prototype.slice.call(inp.files || []);
+                inp.value = '';
+                fotosHinzufuegen(dateien, kat);
+              });
             });
             gesichtDatei.addEventListener('change', function () {
               var dateien = Array.prototype.slice.call(gesichtDatei.files || []).slice(0, 1);
@@ -1093,10 +1103,10 @@
         '<button class="knopf voll" type="submit">Texte speichern</button>' +
         '<div class="zwei" style="margin-top:16px">' +
         '<div><div class="label" style="font-weight:600;font-size:14px;margin-bottom:6px">Logo</div><div class="bildbox"><img src="' + esc(logoSrc) + '" alt="Logo"></div><div class="knopfreihe">' +
-        '<button type="button" class="knopf zweit" data-bild="logo">Wählen</button>' + (e.logo ? '<button type="button" class="knopf gefahr" data-weg="logo">Entfernen</button>' : '') + '</div></div>' +
+        '<button type="button" class="knopf zweit" data-bild="logo">Wählen</button><button type="button" class="knopf zweit" data-kamera="logo" aria-label="Logo aufnehmen">' + KAMERA_SVG + '</button>' + (e.logo ? '<button type="button" class="knopf gefahr" data-weg="logo">Entfernen</button>' : '') + '</div></div>' +
         '<div><div class="label" style="font-weight:600;font-size:14px;margin-bottom:6px">Discokugel</div><div class="bildbox"><img src="' + esc(kugelSrc) + '" alt=""></div><div class="knopfreihe">' +
-        '<button type="button" class="knopf zweit" data-bild="discokugel">Wählen</button>' + (e.discokugel ? '<button type="button" class="knopf gefahr" data-weg="discokugel">Entfernen</button>' : '') + '</div></div>' +
-        '</div><input type="file" id="bildDatei" accept="image/*" class="hidden"></form>' +
+        '<button type="button" class="knopf zweit" data-bild="discokugel">Wählen</button><button type="button" class="knopf zweit" data-kamera="discokugel" aria-label="Discokugel aufnehmen">' + KAMERA_SVG + '</button>' + (e.discokugel ? '<button type="button" class="knopf gefahr" data-weg="discokugel">Entfernen</button>' : '') + '</div></div>' +
+        '</div><input type="file" id="bildDatei" accept="image/*" class="hidden"><input type="file" id="bildKamera" accept="image/*" capture="environment" class="hidden"></form>' +
 
         '<div class="karte"><h2>Sicherung</h2><p>Letzte Sicherung: <strong>' + esc(e.letzteSicherungAm ? fmtZeit(e.letzteSicherungAm) : 'noch keine') + '</strong></p>' +
         '<p class="leise">Die Sicherung enthält alle Daten inklusive Fotos als JSON-Datei. Auf dem iPhone „In Dateien sichern“ wählen. Die Datei ist nicht verschlüsselt – bitte sicher aufbewahren.</p>' +
@@ -1121,14 +1131,18 @@
             einstellungen().then(function (x) { x.studioName = wert(fm, 'studioName'); x.claim = wert(fm, 'claim'); return DB.put('einstellungen', x); })
               .then(function () { toast('Gespeichert.'); render(); }).catch(fehler);
           });
-          var bildDatei = $('#bildDatei', el), ziel = null;
+          /* Markenbilder: „Wählen“ = Fotomediathek/Dateien, Kamera-Knopf = direkt aufnehmen */
+          var bildDatei = $('#bildDatei', el), bildKamera = $('#bildKamera', el), ziel = null;
           $$('[data-bild]', el).forEach(function (b) { b.onclick = function () { ziel = b.getAttribute('data-bild'); bildDatei.click(); }; });
-          bildDatei.addEventListener('change', function () {
-            var file = bildDatei.files && bildDatei.files[0]; bildDatei.value = '';
-            if (!file || !ziel) return;
-            var job = file.type === 'image/svg+xml' ? Promise.resolve(file.slice(0, file.size, 'image/svg+xml')) : verkleinern(file, 800, 'image/png');
-            job.then(function (blob) { return einstellungen().then(function (x) { x[ziel] = blob; return DB.put('einstellungen', x); }); })
-              .then(function () { toast('Bild gespeichert.'); render(); }).catch(fehler);
+          $$('[data-kamera]', el).forEach(function (b) { b.onclick = function () { ziel = b.getAttribute('data-kamera'); bildKamera.click(); }; });
+          [bildDatei, bildKamera].forEach(function (inp) {
+            inp.addEventListener('change', function () {
+              var file = inp.files && inp.files[0]; inp.value = '';
+              if (!file || !ziel) return;
+              var job = file.type === 'image/svg+xml' ? Promise.resolve(file.slice(0, file.size, 'image/svg+xml')) : verkleinern(file, 800, 'image/png');
+              job.then(function (blob) { return einstellungen().then(function (x) { x[ziel] = blob; return DB.put('einstellungen', x); }); })
+                .then(function () { toast('Bild gespeichert.'); render(); }).catch(fehler);
+            });
           });
           $$('[data-weg]', el).forEach(function (b) {
             b.onclick = function () {
