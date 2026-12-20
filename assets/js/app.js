@@ -2,12 +2,13 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '8.0.0.0';
+  var APP_VERSION = '8.1.0.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
   var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
-  var SICHERUNG_TAGE = 7;
+  var SICHERUNG_TAGE = 180;
+  var DEMO_STAND = 2; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -165,6 +166,7 @@
     [/^\/kundin\/([^/]+)\/einwilligungen$/, 'kundinnen', function (m) { return viewEinwilligungen(m[1]); }],
     [/^\/kundin\/([^/]+)\/befund$/, 'kundinnen', function (m) { return viewBefund(m[1]); }],
     [/^\/kundin\/([^/]+)\/behandlung\/neu$/, 'kundinnen', function (m) { return viewBehandlung(m[1], null); }],
+    [/^\/termin\/neu$/, 'termine', function () { return viewBehandlung(null, null); }],
     [/^\/behandlung\/([^/]+)$/, 'kundinnen', function (m) { return viewBehandlung(null, m[1]); }],
     [/^\/kundin\/([^/]+)$/, 'kundinnen', function (m) { return viewKundin(m[1]); }],
     [/^\/termine$/, 'termine', function () { return viewTermine(); }],
@@ -193,24 +195,32 @@
   }
 
   /* ---------- Übersicht ---------- */
+  /* Termine = dokumentierte (vergangene oder heutige) Behandlungen, neueste zuerst */
   function termineMitKundin() {
     return Promise.all([DB.all('behandlungen'), DB.all('kundinnen')]).then(function (r) {
       var km = {}; r[1].forEach(function (k) { km[k.id] = k; });
-      var h = heute();
-      var termine = r[0].filter(function (b) { return b.datum >= h; })
-        .sort(function (a, b) { return a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : 0; })
+      var termine = r[0].slice()
+        .sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : 0; })
         .map(function (b) { var k = km[b.kundinId]; return { b: b, k: k, geb: k ? geburtstagVorTermin(k.geburtsdatum, b.datum) : null }; });
       return { termine: termine, kundinnen: r[1], behandlungen: r[0] };
     });
   }
 
   function terminZeile(t) {
-    var tage = tageZwischen(heute(), t.b.datum);
-    var wann = tage === 0 ? 'heute' : tage === 1 ? 'morgen' : 'in ' + tage + ' Tagen';
+    var tage = tageZwischen(t.b.datum, heute());
+    var wann = tage <= 0 ? 'heute' : tage === 1 ? 'gestern' : 'vor ' + tage + ' Tagen';
     return '<li><a href="#/behandlung/' + esc(t.b.id) + '"><div class="avatar">' + esc(t.k ? initialen(t.k) : '?') + '</div>' +
       '<div class="mitte"><div class="titel">' + esc(name(t.k)) + (t.geb ? ' <span class="badge warn">🎂 Geburtstag</span>' : '') + '</div>' +
       '<div class="unter">' + esc(wochentag(t.b.datum) + ', ' + fmt(t.b.datum) + ' · ' + wann + ' · ' + t.b.art) + '</div></div>' +
       '<span class="pfeil">›</span></a></li>';
+  }
+
+  /* Kundinnen, deren Geburtstag in den letzten 14 Tagen lag (ein Termin heute fiele in den Zeitraum) */
+  function geburtstageKuerzlich(kundinnen) {
+    var h = heute();
+    return kundinnen.map(function (k) { return { k: k, geb: geburtstagVorTermin(k.geburtsdatum, h) }; })
+      .filter(function (x) { return x.geb; })
+      .sort(function (a, b) { return a.geb < b.geb ? 1 : -1; });
   }
 
   function markeHtml(e) {
@@ -225,6 +235,8 @@
     return Promise.all([einstellungen(), termineMitKundin()]).then(function (r) {
       var e = r[0], d = r[1], html = markeHtml(e);
 
+      html += '<a class="knopf voll" href="#/termin/neu" style="margin-bottom:16px">+ Termin erfassen</a>';
+
       if (d.kundinnen.length) {
         var tage = e.letzteSicherungAm ? tageZwischen(isoDate(new Date(e.letzteSicherungAm)), heute()) : null;
         if (tage == null || tage >= SICHERUNG_TAGE) {
@@ -234,19 +246,20 @@
         }
       }
 
-      var geb = d.termine.filter(function (t) { return t.geb; });
+      var geb = geburtstageKuerzlich(d.kundinnen);
       if (geb.length) {
-        html += '<div class="karte hinweis"><h2>🎂 Geburtstage vor Terminen</h2><ul class="liste">' + geb.map(function (t) {
-          return '<li><a href="#/kundin/' + esc(t.k.id) + '"><div class="avatar">' + esc(initialen(t.k)) + '</div><div class="mitte">' +
-            '<div class="titel">' + esc(name(t.k)) + '</div><div class="unter">Geburtstag ' + esc(fmt(t.geb)) + ' · Termin ' + esc(fmt(t.b.datum)) +
+        html += '<div class="karte hinweis"><h2>🎂 Geburtstage der letzten 14 Tage</h2><ul class="liste">' + geb.map(function (x) {
+          var vor = tageZwischen(x.geb, heute());
+          return '<li><a href="#/kundin/' + esc(x.k.id) + '"><div class="avatar">' + esc(initialen(x.k)) + '</div><div class="mitte">' +
+            '<div class="titel">' + esc(name(x.k)) + '</div><div class="unter">Geburtstag ' + esc(fmt(x.geb)) + ' · ' + (vor === 0 ? 'heute' : 'vor ' + vor + ' Tag' + (vor === 1 ? '' : 'en')) +
             '</div></div><span class="pfeil">›</span></a></li>';
         }).join('') + '</ul></div>';
       }
 
-      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Nächste Termine</h2><a href="#/termine">Alle</a></div><ul class="liste">' +
-        (d.termine.length ? d.termine.slice(0, 5).map(terminZeile).join('') : '<li class="leer">Keine geplanten Termine.</li>') + '</ul></div>';
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Letzte Termine</h2><a href="#/termine">Alle</a></div><ul class="liste">' +
+        (d.termine.length ? d.termine.slice(0, 5).map(terminZeile).join('') : '<li class="leer">Noch keine Termine erfasst.</li>') + '</ul></div>';
 
-      html += '<div class="knopfreihe"><a class="knopf" href="#/kundin/neu">+ Neue Kundin</a><a class="knopf zweit" href="#/kundinnen">Kundinnen (' + d.kundinnen.length + ')</a></div>';
+      html += '<div class="knopfreihe"><a class="knopf zweit" href="#/kundin/neu">+ Neue Kundin</a><a class="knopf zweit" href="#/kundinnen">Kundinnen (' + d.kundinnen.length + ')</a></div>';
       return { titel: 'Übersicht', html: html };
     });
   }
@@ -306,7 +319,7 @@
           });
           var l = $('#loeschen', el);
           if (l) l.addEventListener('click', function () {
-            if (!confirm('Kundin „' + name(k) + '“ mit allen Anamnesen, Behandlungen und Fotos endgültig löschen?')) return;
+            if (!confirm('Kundin „' + name(k) + '“ mit allen Anamnesen, Terminen und Fotos endgültig löschen?')) return;
             DB.deleteKundin(k.id).then(function () { toast('Gelöscht.'); ersetze('/kundinnen'); }).catch(fehler);
           });
         }
@@ -325,23 +338,22 @@
       var beh = r[4].sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : 0; });
       var fotoAnzahl = {}; r[5].forEach(function (f) { fotoAnzahl[f.behandlungId] = (fotoAnzahl[f.behandlungId] || 0) + 1; });
       var neu = istNeukundin(beh);
-      var gebHinweis = beh.filter(function (b) { return b.datum >= h && geburtstagVorTermin(k.geburtsdatum, b.datum); })[0];
 
       var html = '<div class="karte"><h2>' + esc(name(k)) + '</h2>' +
         (neu ? '<span class="badge">Neukundin</span> ' : '') +
-        (gebHinweis ? '<span class="badge warn">🎂 Geburtstag vor Termin am ' + esc(fmt(gebHinweis.datum)) + '</span>' : '') +
+        (geburtstagVorTermin(k.geburtsdatum, h) ? '<span class="badge warn">🎂 Geburtstag in den letzten 14 Tagen</span>' : '') +
         '<dl class="daten" style="margin-top:10px"><dt>Geburtsdatum</dt><dd>' + esc(fmt(k.geburtsdatum)) + ' (' + esc(alter(k.geburtsdatum)) + ' Jahre)</dd>' +
         (k.notizen ? '<dt>Notizen</dt><dd>' + esc(k.notizen).replace(/\n/g, '<br>') + '</dd>' : '') + '</dl></div>';
 
-      // Behandlungen
-      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Behandlungen</h2><a href="#/kundin/' + esc(id) + '/behandlung/neu">+ Neu</a></div><ul class="liste">' +
+      // Termine (dokumentierte Behandlungen)
+      html += '<div class="karte"><div class="abschnitt-kopf"><h2>Termine</h2><a href="#/kundin/' + esc(id) + '/behandlung/neu">+ Erfassen</a></div><ul class="liste">' +
         (beh.length ? beh.map(function (b) {
-          var termin = b.datum >= h;
+          var geb = geburtstagVorTermin(k.geburtsdatum, b.datum);
           return '<li><a href="#/behandlung/' + esc(b.id) + '"><div class="mitte"><div class="titel">' + esc(b.art) +
-            (termin ? ' <span class="badge">Termin</span>' : '') + '</div><div class="unter">' + esc(fmt(b.datum)) +
+            (geb ? ' <span class="badge warn">🎂</span>' : '') + '</div><div class="unter">' + esc(fmt(b.datum)) +
             (fotoAnzahl[b.id] ? ' · ' + fotoAnzahl[b.id] + ' Foto(s)' : '') + (b.ergebnisAnmerkung ? ' · ' + esc(b.ergebnisAnmerkung.slice(0, 40)) : '') +
             '</div></div><span class="pfeil">›</span></a></li>';
-        }).join('') : '<li class="leer">Noch keine Behandlungen.</li>') + '</ul></div>';
+        }).join('') : '<li class="leer">Noch keine Termine erfasst.</li>') + '</ul></div>';
 
       // Einwilligungen
       var ewHtml;
@@ -542,17 +554,37 @@
     document.body.appendChild(ov);
   }
 
+  /* Termin erfassen bzw. bearbeiten. Termine dokumentieren durchgeführte Behandlungen (Datum heute oder früher).
+     Ohne kundinId und id (Aufruf über „Termin erfassen“) wird die Kundin im Formular gewählt. */
   function viewBehandlung(kundinId, id) {
     return (id ? DB.get('behandlungen', id) : Promise.resolve(null)).then(function (b) {
-      if (id && !b) { ersetze('/kundinnen'); return null; }
-      b = b || {}; kundinId = kundinId || b.kundinId;
+      if (id && !b) { ersetze('/termine'); return null; }
+      b = b || {}; kundinId = kundinId || b.kundinId || null;
+      var waehlen = !kundinId;
       var bid = b.id || uid();
-      return Promise.all([DB.get('kundinnen', kundinId), DB.get('einwilligungen', kundinId), id ? DB.by('fotos', 'behandlungId', id) : Promise.resolve([])]).then(function (r) {
-        var k = r[0]; if (!k) { ersetze('/kundinnen'); return null; }
-        var erlaubt = fotoErlaubt(r[1]);
+      return Promise.all([
+        waehlen ? DB.all('kundinnen') : DB.get('kundinnen', kundinId).then(function (k) { return k ? [k] : []; }),
+        waehlen ? DB.all('einwilligungen') : DB.get('einwilligungen', kundinId).then(function (e) { return e ? [e] : []; }),
+        id ? DB.by('fotos', 'behandlungId', id) : Promise.resolve([])
+      ]).then(function (r) {
+        var kundinnen = r[0].sort(function (a, c) { return (a.nachname + ' ' + a.vorname).localeCompare(c.nachname + ' ' + c.vorname, 'de'); });
+        if (!waehlen && !kundinnen.length) { ersetze('/kundinnen'); return null; }
+        var km = {}, ewm = {};
+        kundinnen.forEach(function (k) { km[k.id] = k; });
+        r[1].forEach(function (e) { ewm[e.kundinId] = e; });
         var fotos = r[2].map(function (f) { return { f: f, neu: false }; });
-        var html = '<form id="form" novalidate><div class="karte"><p class="leise">' + esc(name(k)) + '</p>' +
-          fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true, hilfe: 'Ein Datum in der Zukunft wird als geplanter Termin geführt.' }) +
+        var zurueck = waehlen ? '/' : (id ? '/kundin/' + kundinId : '/kundin/' + kundinId);
+
+        var kopfFeld = waehlen
+          ? '<div class="feld" data-pflicht><label for="f-kundin">' + labelHtml('Kundin', { pflicht: true }) + '</label>' +
+            '<select id="f-kundin" name="kundin"><option value="">Bitte wählen …</option>' + kundinnen.map(function (k) {
+              return '<option value="' + esc(k.id) + '">' + esc(k.nachname + ', ' + k.vorname) + ' (' + esc(fmt(k.geburtsdatum)) + ')</option>';
+            }).join('') + '</select><div class="leise" style="margin-top:6px">Noch nicht angelegt? <a href="#/kundin/neu">Neue Kundin anlegen</a></div></div>'
+          : '<p class="leise">' + esc(name(km[kundinId])) + '</p>';
+
+        var html = '<form id="form" novalidate><div class="karte">' + kopfFeld +
+          fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true }) +
+          '<div id="gebHinweis" class="hidden" style="margin:-6px 0 16px"></div>' +
           fWahl('art', 'Behandlung', ARTEN, b.art, { pflicht: true }) +
           '<div data-nur="wimpern"><div class="zwei">' + fText('padTyp', 'Pad-Typ', b.padTyp) + fText('groesse', 'Größe', b.groesse) + '</div></div>' +
           '<div data-nur="lifting">' + fText('lotionen', 'Lotionen', b.lotionen) +
@@ -565,18 +597,21 @@
           '<div data-nur="makeup">' + fText('look', 'Look', b.look, { vorl: true }) + fText('augenform', 'Augenform', b.augenform, { vorl: true }) + '</div>' +
           fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) + '</div>' +
           '<div class="karte"><h2>Fotos</h2>' +
-          fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, 'M5-Screenshot', { gesperrt: erlaubt ? [] : ['Vorher', 'Nachher', 'Sonstiges'],
-            hilfe: erlaubt ? '' : 'Vorher-, Nachher- und sonstige Fotos nur mit Einwilligung zur Foto-Dokumentation.' }) +
+          fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, 'M5-Screenshot') +
+          '<div class="leise hidden" id="fotoHinweis" style="margin:-8px 0 12px">Vorher-, Nachher- und sonstige Fotos nur mit Einwilligung zur Foto-Dokumentation.</div>' +
           '<input type="file" id="fotoDatei" accept="image/*" multiple class="hidden">' +
           '<button type="button" class="knopf zweit voll" id="fotoNeu">+ Foto hinzufügen</button>' +
           '<div class="fotos" id="fotos" style="margin-top:12px"></div></div>' +
           '<button class="knopf voll" type="submit">Speichern</button>' +
-          (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Behandlung löschen</button></div>' : '') + '</form>';
+          (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Termin löschen</button></div>' : '') + '</form>';
 
         return {
-          titel: id ? (b.datum >= heute() ? 'Termin' : 'Behandlung') : 'Neue Behandlung', zurueck: '/kundin/' + kundinId, html: html,
+          titel: id ? 'Termin' : 'Termin erfassen', zurueck: zurueck, html: html,
           nach: function (el) {
             var f = $('#form', el);
+            f.elements.datum.max = heute();
+            function aktuelleKundin() { return waehlen ? wert(f, 'kundin') : kundinId; }
+
             function sichtbarkeit() {
               var art = wert(f, 'art');
               $$('[data-nur]', f).forEach(function (s) {
@@ -585,8 +620,27 @@
                 s.classList.toggle('hidden', !an);
               });
             }
+            /* Foto-Kategorien je nach Einwilligung, Geburtstags-Hinweis je nach Kundin und Datum */
+            function kundinAbhaengig() {
+              var kid = aktuelleKundin(), erlaubt = fotoErlaubt(ewm[kid]);
+              $$('input[name=fotoKat]', f).forEach(function (i) {
+                var sperren = !erlaubt && i.value !== 'M5-Screenshot';
+                i.disabled = sperren;
+                if (sperren && i.checked) { i.checked = false; $('input[name=fotoKat][value="M5-Screenshot"]', f).checked = true; }
+              });
+              $('#fotoHinweis', f).classList.toggle('hidden', erlaubt || !kid);
+              var k = km[kid], datum = wert(f, 'datum'), g = k && datum ? geburtstagVorTermin(k.geburtsdatum, datum) : null, box = $('#gebHinweis', f);
+              box.classList.toggle('hidden', !g);
+              box.innerHTML = g ? '<span class="badge warn">🎂 Geburtstag am ' + esc(fmt(g)) + ' – innerhalb von 14 Tagen vor diesem Termin</span>' : '';
+            }
             $$('input[name=art]', f).forEach(function (i) { i.addEventListener('change', sichtbarkeit); });
-            sichtbarkeit();
+            f.elements.datum.addEventListener('change', kundinAbhaengig);
+            f.elements.datum.addEventListener('change', function () {
+              var fd = f.elements.datum.closest('.feld'), e = $('.fehlertext.auto', fd);
+              if (wert(f, 'datum') <= heute()) { fd.classList.remove('ungueltig'); if (e) e.remove(); }
+            });
+            if (waehlen) f.elements.kundin.addEventListener('change', kundinAbhaengig);
+            sichtbarkeit(); kundinAbhaengig();
 
             function zeigeFotos() {
               var box = $('#fotos', f);
@@ -617,15 +671,30 @@
                   fotos.push({ f: foto, neu: true });
                 });
               }, Promise.resolve()).then(function () {
-                zeigeFotos(); if (dateien.length) toast(id ? 'Foto gespeichert.' : 'Foto wird mit der Behandlung gespeichert.');
+                zeigeFotos(); if (dateien.length) toast(id ? 'Foto gespeichert.' : 'Foto wird mit dem Termin gespeichert.');
               }).catch(fehler);
             });
 
             f.addEventListener('submit', function (ev) {
-              ev.preventDefault(); if (!pruefen(f)) return;
+              ev.preventDefault();
+              var ok = pruefen(f);
+              var datumFeld = f.elements.datum.closest('.feld');
+              if (wert(f, 'datum') > heute() && !datumFeld.classList.contains('ungueltig')) {
+                datumFeld.classList.add('ungueltig');
+                datumFeld.insertAdjacentHTML('beforeend', '<div class="fehlertext auto">Termine werden nach der Behandlung erfasst – das Datum darf nicht in der Zukunft liegen.</div>');
+                datumFeld.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                ok = false;
+              }
+              if (!ok) return;
+              var kid = aktuelleKundin();
+              var neueFotos = fotos.filter(function (e) { return e.neu; });
+              if (!fotoErlaubt(ewm[kid]) && neueFotos.some(function (e) { return e.f.kategorie !== 'M5-Screenshot'; })) {
+                toast('Für diese Kundin liegt keine Einwilligung zur Foto-Dokumentation vor. Bitte die Fotos entfernen.');
+                return;
+              }
               var art = wert(f, 'art'), wl = art === 'Wimpernlifting', lift = wl || art === 'Augenbrauenlifting', mu = art === 'Make-up';
               var neu = {
-                id: bid, kundinId: kundinId, datum: wert(f, 'datum'), art: art,
+                id: bid, kundinId: kid, datum: wert(f, 'datum'), art: art,
                 padTyp: wl ? wert(f, 'padTyp') : '', groesse: wl ? wert(f, 'groesse') : '',
                 lotionen: lift ? wert(f, 'lotionen') : '', lotion1Min: lift ? zahl(wert(f, 'lotion1Min')) : null, lotion2Min: lift ? zahl(wert(f, 'lotion2Min')) : null,
                 farbe: lift ? wert(f, 'farbe') : '', luftfeuchtigkeitProzent: lift ? zahl(wert(f, 'luftfeuchtigkeitProzent')) : null,
@@ -633,14 +702,13 @@
                 look: mu ? wert(f, 'look') : '', augenform: mu ? wert(f, 'augenform') : '',
                 ergebnisAnmerkung: wert(f, 'ergebnisAnmerkung')
               };
-              var neueFotos = fotos.filter(function (e) { return e.neu; });
               DB.put('behandlungen', neu).then(function () {
-                return Promise.all(neueFotos.map(function (e) { return DB.put('fotos', e.f); }));
-              }).then(function () { toast('Gespeichert.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
+                return Promise.all(neueFotos.map(function (e) { e.f.kundinId = kid; return DB.put('fotos', e.f); }));
+              }).then(function () { toast('Termin gespeichert.'); ersetze(waehlen ? '/' : '/kundin/' + kid); }).catch(fehler);
             });
             var l = $('#loeschen', el);
             if (l) l.addEventListener('click', function () {
-              if (!confirm('Diese Behandlung mit allen Fotos löschen?')) return;
+              if (!confirm('Diesen Termin mit allen Fotos löschen?')) return;
               DB.deleteBehandlung(bid).then(function () { toast('Gelöscht.'); ersetze('/kundin/' + kundinId); }).catch(fehler);
             });
           }
@@ -649,22 +717,42 @@
     });
   }
 
-  /* ---------- Termine ---------- */
+  /* ---------- Termine (dokumentierte Behandlungen) ---------- */
   function viewTermine() {
     return termineMitKundin().then(function (d) {
-      var html = '<p class="leise">Termine sind Behandlungen mit einem Datum ab heute. Neuer Termin: Kundin öffnen → Behandlungen → „+ Neu“ und ein künftiges Datum wählen.</p>';
-      if (!d.termine.length) html += '<div class="karte"><p class="leer">Keine geplanten Termine.</p></div>';
-      var monat = '';
-      var gruppen = [];
+      var html = '<a class="knopf voll" href="#/termin/neu" style="margin-bottom:16px">+ Termin erfassen</a>';
+      if (d.termine.length) {
+        html += '<div class="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>' +
+          '<input type="search" id="suche" placeholder="Name oder Behandlung suchen" aria-label="Termine durchsuchen" autocomplete="off"></div>';
+      } else html += '<div class="karte"><p class="leer">Noch keine Termine erfasst.</p></div>';
+      var monat = '', gruppen = [];
       d.termine.forEach(function (t) {
         var m = parseISO(t.b.datum).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
         if (m !== monat) { gruppen.push({ titel: m, eintraege: [] }); monat = m; }
         gruppen[gruppen.length - 1].eintraege.push(t);
       });
       gruppen.forEach(function (g) {
-        html += '<div class="karte"><h3>' + esc(g.titel) + '</h3><ul class="liste">' + g.eintraege.map(terminZeile).join('') + '</ul></div>';
+        html += '<div class="karte" data-gruppe><h3>' + esc(g.titel) + ' <span class="leise">(' + g.eintraege.length + ')</span></h3><ul class="liste">' +
+          g.eintraege.map(function (t) {
+            return terminZeile(t).replace('<li>', '<li data-suche="' + esc((name(t.k) + ' ' + (t.k ? t.k.nachname + ' ' + t.k.vorname : '') + ' ' + t.b.art).toLowerCase()) + '">');
+          }).join('') + '</ul></div>';
       });
-      return { titel: 'Termine', html: html };
+      if (d.termine.length) html += '<div class="karte hidden" id="keintreffer"><p class="leer">Keine Treffer.</p></div>';
+      return {
+        titel: 'Termine', html: html,
+        nach: function (el) {
+          var s = $('#suche', el); if (!s) return;
+          s.addEventListener('input', function () {
+            var q = s.value.trim().toLowerCase(), gesamt = 0;
+            $$('[data-gruppe]', el).forEach(function (g) {
+              var n = 0;
+              $$('li[data-suche]', g).forEach(function (li) { var ok = li.getAttribute('data-suche').indexOf(q) >= 0; li.classList.toggle('hidden', !ok); if (ok) n++; });
+              g.classList.toggle('hidden', n === 0); gesamt += n;
+            });
+            $('#keintreffer', el).classList.toggle('hidden', gesamt > 0);
+          });
+        }
+      };
     });
   }
 
@@ -720,7 +808,7 @@
           '<button type="button" class="knopf zweit voll" id="demoReset">Beispieldaten zurücksetzen</button></div>' : '') +
 
         '<div class="karte"><h2>Info</h2><dl class="daten">' +
-        '<dt>Kundinnen</dt><dd>' + anzahl.kundinnen + '</dd><dt>Behandlungen</dt><dd>' + anzahl.behandlungen + '</dd><dt>Fotos</dt><dd>' + anzahl.fotos + '</dd>' +
+        '<dt>Kundinnen</dt><dd>' + anzahl.kundinnen + '</dd><dt>Termine</dt><dd>' + anzahl.behandlungen + '</dd><dt>Fotos</dt><dd>' + anzahl.fotos + '</dd>' +
         '<dt>Speicher</dt><dd id="speicher">wird ermittelt …</dd><dt>Version</dt><dd>' + APP_VERSION + '</dd></dl>' +
         '<p class="fusszeile">Schriften: Mazius Display von Collletttivo (Alberto Casagrande, Luigi Gorlero, Nunzio Mazzaferro) · Great Vibes · Montserrat – jeweils SIL Open Font License 1.1</p></div>';
 
@@ -802,14 +890,14 @@
   function beispieldaten() {
     var h = heute(), j = new Date().getFullYear();
     function geb(jahr, inTagen) { var d = parseISO(addDays(h, inTagen)); return jahr + '-' + pad(d.getMonth() + 1) + '-' + pad(Math.min(d.getDate(), 28)); }
-    var anna = { id: uid(), vorname: 'Anna', nachname: 'Muster', geburtsdatum: geb(j - 34, 6), notizen: 'Empfindliche Augen – Lotion kürzer einwirken lassen.', angelegtAm: new Date().toISOString() };
+    var anna = { id: uid(), vorname: 'Anna', nachname: 'Muster', geburtsdatum: geb(j - 34, -6), notizen: 'Empfindliche Augen – Lotion kürzer einwirken lassen.', angelegtAm: new Date().toISOString() };
     var lena = { id: uid(), vorname: 'Lena', nachname: 'Beispiel', geburtsdatum: geb(j - 27, 120), notizen: '', angelegtAm: new Date().toISOString() };
-    var mia = { id: uid(), vorname: 'Mia', nachname: 'Probe', geburtsdatum: geb(j - 41, 200), notizen: 'Neukundin, Erstberatung geplant.', angelegtAm: new Date().toISOString() };
+    var mia = { id: uid(), vorname: 'Mia', nachname: 'Probe', geburtsdatum: geb(j - 41, 200), notizen: '', angelegtAm: new Date().toISOString() };
     var bAnna1 = { id: uid(), kundinId: anna.id, datum: addDays(h, -42), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 8, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 45, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'], look: '', augenform: '', ergebnisAnmerkung: 'Schöner Schwung, gut gehalten.' };
-    var bAnna2 = { id: uid(), kundinId: anna.id, datum: addDays(h, 10), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: '', augenform: '', ergebnisAnmerkung: '' };
+    var bAnna2 = { id: uid(), kundinId: anna.id, datum: addDays(h, -2), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 7, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 47, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'], look: '', augenform: '', ergebnisAnmerkung: 'Einwirkzeit verkürzt, sehr zufrieden.' };
     var bLena1 = { id: uid(), kundinId: lena.id, datum: addDays(h, -14), art: 'Augenbrauenlifting', padTyp: '', groesse: '', lotionen: 'Set B', lotion1Min: 6, lotion2Min: 5, farbe: 'Dunkelbraun', luftfeuchtigkeitProzent: 50, raumtemperaturC: 21.5, lotionZonen: ['Innen'], look: '', augenform: '', ergebnisAnmerkung: '' };
-    var bLena2 = { id: uid(), kundinId: lena.id, datum: addDays(h, 3), art: 'Make-up', padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: 'Natürlich', augenform: 'Mandelform', ergebnisAnmerkung: 'Hochzeitsgast' };
-    var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, 21), art: 'Hautanalyse', ergebnisAnmerkung: '' };
+    var bLena2 = { id: uid(), kundinId: lena.id, datum: addDays(h, -5), art: 'Make-up', padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: 'Natürlich', augenform: 'Mandelform', ergebnisAnmerkung: 'Hochzeitsgast' };
+    var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, -70), art: 'Hautanalyse', ergebnisAnmerkung: 'Erstberatung, M5-Auswertung als Screenshot.' };
     var puts = [
       DB.put('kundinnen', anna), DB.put('kundinnen', lena), DB.put('kundinnen', mia),
       DB.put('behandlungen', bAnna1), DB.put('behandlungen', bAnna2), DB.put('behandlungen', bLena1), DB.put('behandlungen', bLena2), DB.put('behandlungen', bMia1),
@@ -828,7 +916,7 @@
         DB.put('fotos', { id: uid(), kundinId: lena.id, behandlungId: bLena1.id, kategorie: 'M5-Screenshot', bild: b[2], datum: bLena1.datum })
       ]);
     }).then(function () {
-      return einstellungen().then(function (e) { e.demoGeladen = true; return DB.put('einstellungen', e); });
+      return einstellungen().then(function (e) { e.demoGeladen = DEMO_STAND; return DB.put('einstellungen', e); });
     });
   }
 
@@ -841,7 +929,7 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || lokal)) {
       navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('Offline-Modus nicht verfügbar', e); });
     }
-    var vorbereitung = DB.demo ? einstellungen().then(function (e) { if (!e.demoGeladen) return beispieldaten(); }) : Promise.resolve();
+    var vorbereitung = DB.demo ? einstellungen().then(function (e) { if (e.demoGeladen !== DEMO_STAND) return Promise.all(DB.stores.map(function (s) { return DB.clear(s); })).then(beispieldaten); }) : Promise.resolve();
     vorbereitung.catch(fehler).then(function () {
       window.addEventListener('hashchange', render);
       render();
