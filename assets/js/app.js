@@ -2,13 +2,13 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '8.1.0.0';
+  var APP_VERSION = '8.1.1.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
   var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
   var SICHERUNG_TAGE = 180;
-  var DEMO_STAND = 2; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
+  var DEMO_STAND = 3; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -50,15 +50,17 @@
   function initialen(k) { return ((k.vorname || ' ')[0] + (k.nachname || ' ')[0]).toUpperCase(); }
   function url(blob) { var u = URL.createObjectURL(blob); objektUrls.push(u); return u; }
 
-  /* Geburtstag liegt höchstens 14 Tage vor dem Termin (oder am Termintag). Gibt das Geburtstagsdatum zurück. */
-  function geburtstagVorTermin(geb, termin) {
-    var g = parseISO(geb), t = parseISO(termin); if (!g || !t) return null;
-    for (var j = t.getFullYear(); j >= t.getFullYear() - 1; j--) {
+  /* Nächster Geburtstag, falls er heute oder in den nächsten 14 Tagen liegt (F31, unabhängig von Terminen). Gibt das Datum zurück. */
+  var GEBURTSTAG_TAGE = 14;
+  function geburtstagBald(geb) {
+    var g = parseISO(geb), h = heute(); if (!g) return null;
+    var jahr = parseISO(h).getFullYear();
+    for (var j = jahr; j <= jahr + 1; j++) {
       var tag = g.getDate();
       if (g.getMonth() === 1 && tag === 29 && new Date(j, 1, 29).getMonth() !== 1) tag = 28;
       var b = isoDate(new Date(j, g.getMonth(), tag));
-      var diff = tageZwischen(b, termin);
-      if (diff >= 0 && diff <= 14) return b;
+      var diff = tageZwischen(h, b);
+      if (diff >= 0 && diff <= GEBURTSTAG_TAGE) return b;
     }
     return null;
   }
@@ -201,7 +203,7 @@
       var km = {}; r[1].forEach(function (k) { km[k.id] = k; });
       var termine = r[0].slice()
         .sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : 0; })
-        .map(function (b) { var k = km[b.kundinId]; return { b: b, k: k, geb: k ? geburtstagVorTermin(k.geburtsdatum, b.datum) : null }; });
+        .map(function (b) { var k = km[b.kundinId]; return { b: b, k: k }; });
       return { termine: termine, kundinnen: r[1], behandlungen: r[0] };
     });
   }
@@ -210,17 +212,16 @@
     var tage = tageZwischen(t.b.datum, heute());
     var wann = tage <= 0 ? 'heute' : tage === 1 ? 'gestern' : 'vor ' + tage + ' Tagen';
     return '<li><a href="#/behandlung/' + esc(t.b.id) + '"><div class="avatar">' + esc(t.k ? initialen(t.k) : '?') + '</div>' +
-      '<div class="mitte"><div class="titel">' + esc(name(t.k)) + (t.geb ? ' <span class="badge warn">🎂 Geburtstag</span>' : '') + '</div>' +
+      '<div class="mitte"><div class="titel">' + esc(name(t.k)) + '</div>' +
       '<div class="unter">' + esc(wochentag(t.b.datum) + ', ' + fmt(t.b.datum) + ' · ' + wann + ' · ' + t.b.art) + '</div></div>' +
       '<span class="pfeil">›</span></a></li>';
   }
 
-  /* Kundinnen, deren Geburtstag in den letzten 14 Tagen lag (ein Termin heute fiele in den Zeitraum) */
-  function geburtstageKuerzlich(kundinnen) {
-    var h = heute();
-    return kundinnen.map(function (k) { return { k: k, geb: geburtstagVorTermin(k.geburtsdatum, h) }; })
+  /* Kundinnen mit Geburtstag heute oder in den nächsten 14 Tagen, nächster Geburtstag zuerst */
+  function geburtstageBald(kundinnen) {
+    return kundinnen.map(function (k) { return { k: k, geb: geburtstagBald(k.geburtsdatum) }; })
       .filter(function (x) { return x.geb; })
-      .sort(function (a, b) { return a.geb < b.geb ? 1 : -1; });
+      .sort(function (a, b) { return a.geb < b.geb ? -1 : 1; });
   }
 
   function markeHtml(e) {
@@ -246,12 +247,13 @@
         }
       }
 
-      var geb = geburtstageKuerzlich(d.kundinnen);
+      var geb = geburtstageBald(d.kundinnen);
       if (geb.length) {
-        html += '<div class="karte hinweis"><h2>🎂 Geburtstage der letzten 14 Tage</h2><ul class="liste">' + geb.map(function (x) {
-          var vor = tageZwischen(x.geb, heute());
+        html += '<div class="karte hinweis"><h2>🎂 Geburtstage der nächsten 14 Tage</h2><ul class="liste">' + geb.map(function (x) {
+          var in_ = tageZwischen(heute(), x.geb);
           return '<li><a href="#/kundin/' + esc(x.k.id) + '"><div class="avatar">' + esc(initialen(x.k)) + '</div><div class="mitte">' +
-            '<div class="titel">' + esc(name(x.k)) + '</div><div class="unter">Geburtstag ' + esc(fmt(x.geb)) + ' · ' + (vor === 0 ? 'heute' : 'vor ' + vor + ' Tag' + (vor === 1 ? '' : 'en')) +
+            '<div class="titel">' + esc(name(x.k)) + '</div><div class="unter">' + esc(wochentag(x.geb) + ', ' + fmt(x.geb)) + ' · ' +
+            (in_ === 0 ? 'heute' : in_ === 1 ? 'morgen' : 'in ' + in_ + ' Tagen') + ' · wird ' + (parseISO(x.geb).getFullYear() - parseISO(x.k.geburtsdatum).getFullYear()) +
             '</div></div><span class="pfeil">›</span></a></li>';
         }).join('') + '</ul></div>';
       }
@@ -341,16 +343,15 @@
 
       var html = '<div class="karte"><h2>' + esc(name(k)) + '</h2>' +
         (neu ? '<span class="badge">Neukundin</span> ' : '') +
-        (geburtstagVorTermin(k.geburtsdatum, h) ? '<span class="badge warn">🎂 Geburtstag in den letzten 14 Tagen</span>' : '') +
+        (geburtstagBald(k.geburtsdatum) ? '<span class="badge warn">🎂 Geburtstag am ' + esc(fmt(geburtstagBald(k.geburtsdatum))) + '</span>' : '') +
         '<dl class="daten" style="margin-top:10px"><dt>Geburtsdatum</dt><dd>' + esc(fmt(k.geburtsdatum)) + ' (' + esc(alter(k.geburtsdatum)) + ' Jahre)</dd>' +
         (k.notizen ? '<dt>Notizen</dt><dd>' + esc(k.notizen).replace(/\n/g, '<br>') + '</dd>' : '') + '</dl></div>';
 
       // Termine (dokumentierte Behandlungen)
       html += '<div class="karte"><div class="abschnitt-kopf"><h2>Termine</h2><a href="#/kundin/' + esc(id) + '/behandlung/neu">+ Erfassen</a></div><ul class="liste">' +
         (beh.length ? beh.map(function (b) {
-          var geb = geburtstagVorTermin(k.geburtsdatum, b.datum);
           return '<li><a href="#/behandlung/' + esc(b.id) + '"><div class="mitte"><div class="titel">' + esc(b.art) +
-            (geb ? ' <span class="badge warn">🎂</span>' : '') + '</div><div class="unter">' + esc(fmt(b.datum)) +
+            '</div><div class="unter">' + esc(fmt(b.datum)) +
             (fotoAnzahl[b.id] ? ' · ' + fotoAnzahl[b.id] + ' Foto(s)' : '') + (b.ergebnisAnmerkung ? ' · ' + esc(b.ergebnisAnmerkung.slice(0, 40)) : '') +
             '</div></div><span class="pfeil">›</span></a></li>';
         }).join('') : '<li class="leer">Noch keine Termine erfasst.</li>') + '</ul></div>';
@@ -584,7 +585,6 @@
 
         var html = '<form id="form" novalidate><div class="karte">' + kopfFeld +
           fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true }) +
-          '<div id="gebHinweis" class="hidden" style="margin:-6px 0 16px"></div>' +
           fWahl('art', 'Behandlung', ARTEN, b.art, { pflicht: true }) +
           '<div data-nur="wimpern"><div class="zwei">' + fText('padTyp', 'Pad-Typ', b.padTyp) + fText('groesse', 'Größe', b.groesse) + '</div></div>' +
           '<div data-nur="lifting">' + fText('lotionen', 'Lotionen', b.lotionen) +
@@ -620,7 +620,7 @@
                 s.classList.toggle('hidden', !an);
               });
             }
-            /* Foto-Kategorien je nach Einwilligung, Geburtstags-Hinweis je nach Kundin und Datum */
+            /* Foto-Kategorien je nach Einwilligung der gewählten Kundin */
             function kundinAbhaengig() {
               var kid = aktuelleKundin(), erlaubt = fotoErlaubt(ewm[kid]);
               $$('input[name=fotoKat]', f).forEach(function (i) {
@@ -629,9 +629,6 @@
                 if (sperren && i.checked) { i.checked = false; $('input[name=fotoKat][value="M5-Screenshot"]', f).checked = true; }
               });
               $('#fotoHinweis', f).classList.toggle('hidden', erlaubt || !kid);
-              var k = km[kid], datum = wert(f, 'datum'), g = k && datum ? geburtstagVorTermin(k.geburtsdatum, datum) : null, box = $('#gebHinweis', f);
-              box.classList.toggle('hidden', !g);
-              box.innerHTML = g ? '<span class="badge warn">🎂 Geburtstag am ' + esc(fmt(g)) + ' – innerhalb von 14 Tagen vor diesem Termin</span>' : '';
             }
             $$('input[name=art]', f).forEach(function (i) { i.addEventListener('change', sichtbarkeit); });
             f.elements.datum.addEventListener('change', kundinAbhaengig);
@@ -890,7 +887,7 @@
   function beispieldaten() {
     var h = heute(), j = new Date().getFullYear();
     function geb(jahr, inTagen) { var d = parseISO(addDays(h, inTagen)); return jahr + '-' + pad(d.getMonth() + 1) + '-' + pad(Math.min(d.getDate(), 28)); }
-    var anna = { id: uid(), vorname: 'Anna', nachname: 'Muster', geburtsdatum: geb(j - 34, -6), notizen: 'Empfindliche Augen – Lotion kürzer einwirken lassen.', angelegtAm: new Date().toISOString() };
+    var anna = { id: uid(), vorname: 'Anna', nachname: 'Muster', geburtsdatum: geb(j - 34, 6), notizen: 'Empfindliche Augen – Lotion kürzer einwirken lassen.', angelegtAm: new Date().toISOString() };
     var lena = { id: uid(), vorname: 'Lena', nachname: 'Beispiel', geburtsdatum: geb(j - 27, 120), notizen: '', angelegtAm: new Date().toISOString() };
     var mia = { id: uid(), vorname: 'Mia', nachname: 'Probe', geburtsdatum: geb(j - 41, 200), notizen: '', angelegtAm: new Date().toISOString() };
     var bAnna1 = { id: uid(), kundinId: anna.id, datum: addDays(h, -42), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 8, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 45, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'], look: '', augenform: '', ergebnisAnmerkung: 'Schöner Schwung, gut gehalten.' };
