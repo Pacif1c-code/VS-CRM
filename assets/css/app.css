@@ -213,3 +213,36 @@ details.jahr[open] > summary { margin-bottom: 12px; }
 .vergleich .vb { aspect-ratio: 3 / 4; background: var(--creme); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--taupe); }
 .vergleich .vb img { width: 100%; height: 100%; object-fit: cover; }
 #inhalt h3 { margin-top: 20px; }
+
+/* Hautanalyse – geführter Ablauf */
+.gefuehrt .aus, .gefuehrt .nur-frei { display: none !important; }
+.ablauf-kopf { margin: -4px 0 14px; }
+.ablauf-kopf .balken { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.ablauf-kopf .balken button { height: 22px; border: 0; padding: 0; background: transparent; cursor: pointer; position: relative; }
+.ablauf-kopf .balken button::after { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 6px; border-radius: 3px; background: var(--greige); opacity: .45; }
+.ablauf-kopf .balken button.fertig::after { background: var(--altrosa); opacity: 1; }
+.ablauf-kopf .balken button.aktiv::after { background: var(--beere); opacity: 1; }
+.ablauf-titel { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.ablauf-titel h2 { margin: 2px 0 0; font-size: 26px; }
+.schalter { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--taupe); white-space: nowrap; min-height: 44px; }
+.schalter input { accent-color: var(--beere); width: 18px; height: 18px; }
+.sag { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; }
+.sag-ico { flex: 0 0 32px; height: 32px; border-radius: 50%; background: var(--altrosa); display: flex; align-items: center; justify-content: center; }
+.sag-ico svg { width: 16px; height: 16px; fill: none; stroke: var(--weiss); stroke-width: 2; stroke-linejoin: round; }
+.sag p { margin: 0; background: var(--creme); border-radius: 4px 16px 16px 16px; padding: 10px 14px; font-size: 15px; line-height: 1.5; }
+.sag .prio { color: var(--beere); font-weight: 600; }
+.tun { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border: 1px dashed var(--greige); border-radius: 12px; font-size: 14px; color: var(--taupe); cursor: pointer; }
+.tun input { accent-color: var(--beere); width: 20px; height: 20px; flex: 0 0 20px; margin: 0; }
+.tun input:checked + span { text-decoration: line-through; opacity: .6; }
+.zwischen { text-align: center; text-transform: uppercase; letter-spacing: .12em; font-size: 12px; font-weight: 600; color: var(--taupe); margin: 22px 0 12px; }
+.schritt > .zwischen:first-child { margin-top: 0; }
+.ohne-leitfaden .sag, .ohne-leitfaden .tun { display: none; }
+.ablauf-platz { height: 76px; }
+.ablauf-leiste {
+  position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + var(--safe-bottom)); z-index: 15;
+  display: flex; gap: 10px; padding: 10px 16px; background: rgba(243, 240, 236, .96); border-top: 1px solid var(--greige);
+}
+.ablauf-leiste .knopf { flex: 1; }
+.ablauf-leiste #schrittZurueck { flex: 0 0 56px; padding: 0; font-size: 22px; }
+.ablauf-leiste #schrittZurueck:disabled { opacity: .35; }
+.knopf:disabled { opacity: .45; cursor: default; }

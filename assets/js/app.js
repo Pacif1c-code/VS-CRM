@@ -2,11 +2,11 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '9.0.0.0';
+  var APP_VERSION = '9.1.0.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
-  var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
+  var FOTO_KATEGORIEN = ['Vorher', 'Nachher', 'Sonstiges'];
   /* Hautanalyse: Auswahllisten in der Reihenfolge des Beratungsablaufs */
   var HAUT = {
     gefuehl: ['Weich', 'Uneben / Rau', 'Schuppig'],
@@ -31,7 +31,7 @@
   var GESICHT = [['Gesicht links', 'Linke Seite'], ['Gesicht vorne', 'Vorne'], ['Gesicht rechts', 'Rechte Seite']];
   function istGesichtsfoto(kat) { return GESICHT.some(function (g) { return g[0] === kat; }); }
   var SICHERUNG_TAGE = 180;
-  var DEMO_STAND = 5; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
+  var DEMO_STAND = 6; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -578,40 +578,106 @@
     document.body.appendChild(ov);
   }
 
-  /* ---------- Hautanalyse: Formularabschnitt ---------- */
-  function hautHtml(h) {
+  /* ---------- Hautanalyse: geführter Ablauf in 7 Schritten ----------
+     Gesprächsleitfaden in eigenen, neutralen Worten (ohne Produkt-, Firmen- oder Personennamen).
+     Platzhalter: <span data-ph="name"> = Vorname der Kundin, <span data-ph="prio"> = gewählte Prioritäten. */
+  var HAUT_SCHRITTE = ['Begrüßung', 'Hauttest', 'Gesichtspflege', 'Prioritäten & Fotos', 'Verwöhnprogramm', 'Produktempfehlung', 'Abschluss'];
+  var PH_NAME = '<span data-ph="name"></span>', PH_PRIO = '<span data-ph="prio">deine Wünsche</span>';
+  function sag(t) { return '<div class="sag"><span class="sag-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></span><p>' + t + '</p></div>'; }
+  function tun(t) { return '<label class="tun"><input type="checkbox"><span>' + t + '</span></label>'; }
+  function zwischen(t) { return '<div class="zwischen">' + esc(t) + '</div>'; }
+  function ablaufKopfHtml() {
+    return '<div class="ablauf-kopf"><div class="balken" role="tablist" aria-label="Schritte der Hautanalyse">' +
+      HAUT_SCHRITTE.map(function (s, i) { return '<button type="button" data-zu-schritt="' + (i + 1) + '" aria-label="Schritt ' + (i + 1) + ': ' + esc(s) + '"></button>'; }).join('') +
+      '</div><div class="ablauf-titel"><div><span class="leise" id="ablaufNr"></span><h2 id="ablaufName"></h2></div>' +
+      '<label class="schalter"><input type="checkbox" id="leitfadenAn"><span>Leitfaden</span></label></div></div>';
+  }
+  function hautSchritteHtml(h) {
     function prio(nr) {
       var n = 'h_prio' + nr, w = h['prio' + nr] || '';
-      return '<div class="feld"><label for="f-' + n + '">Priorität ' + nr + '</label><select id="f-' + n + '" name="' + n + '"><option value="">– keine Angabe –</option>' +
+      return '<div class="feld"><label for="f-' + n + '">Priorität ' + nr + '</label><select id="f-' + n + '" name="' + n + '"><option value="">– bitte wählen –</option>' +
         HAUT.prioritaeten.map(function (p) { return '<option' + (p === w ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></div>';
     }
-    return '<h3>Vorbereitung</h3>' +
-      fJaNein('h_einwilligung', 'Einwilligung Datenschutz & Bildrechte', h.einwilligung) +
-      fJaNein('h_abgeschminkt', 'Abgeschminkt / abgereinigt', h.abgeschminkt) +
-      '<h3>Hauttest</h3>' +
-      fWahl('h_gefuehl', 'Hautgefühl (Verhornungstest)', HAUT.gefuehl, h.gefuehl, { mehrfach: true }) +
-      fText('h_gefuehlNotiz', 'Notiz Hautgefühl', h.gefuehlNotiz) +
-      fWahl('h_kollagen', 'Kollagen- und Feuchtigkeitstest', HAUT.kollagen, h.kollagen) +
-      fText('h_kollagenSekunden', 'Sekunden, bis die Haut wieder glatt ist', zeigeZahl(h.kollagenSekunden), { zahl: true }) +
-      fWahl('h_poren', 'Porentyp', HAUT.poren, h.poren) +
-      fWahl('h_veraenderungen', 'Hautveränderungen im Gesicht', HAUT.veraenderungen, h.veraenderungen, { mehrfach: true }) +
-      fText('h_veraenderungenNotiz', 'Notiz Hautveränderungen', h.veraenderungenNotiz) +
-      '<h3>Bisherige Gesichtspflege</h3>' +
-      fWahl('h_einkauf', 'Wo werden Pflegeprodukte gekauft?', HAUT.einkauf, h.einkauf, { mehrfach: true }) +
-      HAUT.routine.map(function (r) {
-        return fWahl('h_' + r[0], r[1], r[2], h[r[0]], { mehrfach: true }) + fText('h_' + r[0] + 'Notiz', 'Notiz ' + r[1], h[r[0] + 'Notiz']);
-      }).join('') +
-      fJaNein('h_peeling', 'Peeling', h.peeling) + fText('h_peelingNotiz', 'Notiz Peeling', h.peelingNotiz) +
-      fJaNein('h_masken', 'Masken', h.masken) + fText('h_maskenNotiz', 'Notiz Masken', h.maskenNotiz) +
-      '<h3>Prioritäten</h3>' + prio(1) + prio(2) +
-      '<h3>Karteikartenfotos</h3><p class="leise">Gleicher Ort, gleiches Licht, gleiches Format, neutraler Gesichtsausdruck, 2-fach-Zoom.</p>' +
-      '<div class="gesicht" id="gesicht"></div><input type="file" id="gesichtDatei" accept="image/*" class="hidden">' +
-      '<button type="button" class="knopf zweit voll" id="vergleichen" style="margin-top:12px">Mit vorheriger Hautanalyse vergleichen</button>' +
-      '<div id="vergleich" style="margin-top:12px"></div>';
-  }
-  function hautFolgeHtml(h) {
-    return '<h3>Folgetermin (Vermerk)</h3><p class="leise">Nur zur Information – erscheint nicht in der Terminliste.</p><div class="zwei">' +
-      fText('h_folgeTyp', 'Termintyp', h.folgeTyp, { ph: 'z. B. Produktanwendung' }) + fDatum('h_folgeDatum', 'Datum', h.folgeDatum) + '</div>';
+    function schritt(nr, inhaltHtml) { return '<div class="karte schritt" data-s="' + nr + '">' + inhaltHtml + '</div>'; }
+    return schritt(1,
+        sag('Schön, dass du da bist, ' + PH_NAME + '! Nicht wundern, wenn ich zwischendurch ablese – so vergesse ich nichts.') +
+        sag('Kurz zum Ablauf: Zuerst stelle ich dir ein paar Fragen zu deinen Gewohnheiten und deiner Pflegeroutine. Danach machen wir gemeinsam einige Hauttests. Als kleines Dankeschön gibt es anschließend ein Verwöhnprogramm – wie klingt das für dich?') +
+        sag('Und jetzt noch kurz zum Formellen:') +
+        tun('Einwilligung zu Datenschutz und Bildrechten auf Papier unterschreiben lassen.') +
+        fJaNein('h_einwilligung', 'Einwilligung Datenschutz & Bildrechte', h.einwilligung) +
+        tun('Bei starkem Make-up: mit Gesichtswasser und Wattepad abreinigen.') +
+        fJaNein('h_abgeschminkt', 'Abgeschminkt / abgereinigt', h.abgeschminkt)) +
+      schritt(2,
+        sag('Jetzt kommen wir zu deinem Gesicht und ein paar Hauttests.') +
+        zwischen('Verhornungstest') +
+        sag('Verhornungen sind abgestorbene Hautschüppchen, die auf der Haut liegen bleiben und oft Hautprobleme verursachen. Schließ bitte die Augen und streich mit den Fingern ganz sanft über deine Haut. Wie fühlt sie sich an?') +
+        fWahl('h_gefuehl', 'Hautgefühl', HAUT.gefuehl, h.gefuehl, { mehrfach: true }) +
+        fText('h_gefuehlNotiz', 'Notiz', h.gefuehlNotiz) +
+        tun('Spiegel in die Hand geben.') +
+        zwischen('Kollagen- und Feuchtigkeitstest') +
+        sag('Je schneller deine Haut nach dem Test in ihre ursprüngliche Form zurückspringt, desto besser ist sie mit Kollagen und Feuchtigkeit versorgt. Kollagen ist das Spannungsgerüst deiner Haut.') +
+        sag('Heb mit Daumen und Zeigefinger vorsichtig die Haut am Unterlid an und halte sie leicht gespannt. Wir zählen: 21, 22, 23 – und loslassen.') +
+        fWahl('h_kollagen', 'Die Haut springt zurück …', HAUT.kollagen, h.kollagen) +
+        fText('h_kollagenSekunden', 'Sekunden, bis die Haut wieder glatt ist', zeigeZahl(h.kollagenSekunden), { zahl: true }) +
+        zwischen('Poren') +
+        sag('Es gibt drei Porentypen: feinporig – man sieht kaum Poren; gemischt – vor allem in der T-Zone vergrößert; großporig – überall große Poren. Welcher Typ bist du am ehesten?') +
+        fWahl('h_poren', 'Porentyp', HAUT.poren, h.poren) +
+        zwischen('Hautveränderungen') +
+        sag('Welche Hautveränderungen hast du im Gesicht?') +
+        fWahl('h_veraenderungen', 'Hautveränderungen', HAUT.veraenderungen, h.veraenderungen, { mehrfach: true }) +
+        fText('h_veraenderungenNotiz', 'Notiz', h.veraenderungenNotiz)) +
+      schritt(3,
+        sag('Jetzt zu deiner bisherigen Gesichtspflege.') +
+        sag('Wo kaufst du deine Hautpflegeprodukte?') +
+        fWahl('h_einkauf', 'Einkauf', HAUT.einkauf, h.einkauf, { mehrfach: true }) +
+        sag('Was verwendest du wann?') +
+        HAUT.routine.map(function (r) {
+          return zwischen(r[1]) + fWahl('h_' + r[0], r[1], r[2], h[r[0]], { mehrfach: true }) + fText('h_' + r[0] + 'Notiz', 'Notiz', h[r[0] + 'Notiz']);
+        }).join('') +
+        zwischen('Peeling & Masken') +
+        fJaNein('h_peeling', 'Peeling', h.peeling) + fText('h_peelingNotiz', 'Notiz Peeling', h.peelingNotiz) +
+        fJaNein('h_masken', 'Masken', h.masken) + fText('h_maskenNotiz', 'Notiz Masken', h.maskenNotiz)) +
+      schritt(4,
+        sag('Wenn du in den Spiegel schaust: Was würdest du an deinem Hautbild gern verbessern? Was ist deine Priorität Nr. 1 und was deine Nr. 2?') +
+        prio(1) + prio(2) +
+        zwischen('Karteikartenfotos') +
+        sag('Damit die Erfassung vollständig ist, machen wir jetzt noch Karteikartenfotos. Stell dich bitte kurz hin – für gute Qualität brauchen wir Licht von vorne.') +
+        tun('Immer gleicher Ort, gleiche Belichtung, gleiches Format, neutraler Gesichtsausdruck ohne Mimik. Kamera auf 2-fach-Zoom.') +
+        '<div class="gesicht" id="gesicht"></div><input type="file" id="gesichtDatei" accept="image/*" class="hidden">' +
+        '<button type="button" class="knopf zweit voll" id="vergleichen" style="margin-top:12px">Mit vorheriger Hautanalyse vergleichen</button>' +
+        '<div id="vergleich" style="margin-top:12px"></div>') +
+      schritt(5,
+        sag('Jetzt wird es angenehm: dein Verwöhnprogramm – abgestimmt auf ' + PH_PRIO + '.') +
+        tun('Reinigungsgerät und Reinigung bereitlegen, Hände desinfizieren.') +
+        tun('Eine Gesichtshälfte behandeln, dabei nicht sprechen, damit die Kundin entspannen kann.') +
+        sag('Jetzt ist eine Seite fertig. Fühl mal mit beiden Händen – was bemerkst du?') +
+        tun('Spiegel geben und erklären lassen, was sie sieht.') +
+        sag('Welchen Unterschied siehst du zwischen rechts und links?') +
+        tun('Gerät mit frischem Wasser und Mikrofasertuch vorbereiten.') +
+        sag('Jetzt darfst du die zweite Seite selbst machen.') +
+        tun('Bei der zweiten Seite zur richtigen Anwendung anleiten.') +
+        sag('Darf ich dich noch mit etwas Pflege verwöhnen?') +
+        tun('Passende Pflege je nach Hauttyp auftragen, etwa haselnussgroße Menge.')) +
+      schritt(6,
+        sag('Vielen Dank für deine Zeit! Grundsätzlich sind wir mit der Beratung jetzt fertig. Du hast mir erzählt, dass du gern an ' + PH_PRIO + ' arbeiten möchtest. Wenn ich dir dabei helfen kann – wärst du offen für eine Produktempfehlung?') +
+        tun('Bei „Nein“: freundlich bedanken und das kleine Dankeschön überreichen.') +
+        sag('Super, ich nehme mir kurz Zeit für deine Empfehlung. In der Zwischenzeit darfst du dir gern meine Vorher-Nachher-Mappe ansehen.') +
+        tun('In Ruhe die passenden Produkte heraussuchen. Danach langsam und mit Blickkontakt vorstellen.') +
+        sag('Ich habe dir zwei Möglichkeiten zusammengestellt: eine optimale Variante, die intensiv auf ' + PH_PRIO + ' eingeht, und eine Basisvariante, die eine gute Grundlage schafft. Welche spricht dich mehr an?') +
+        tun('Gewählte Variante (optimal, Basis oder keine) unten in den Notizen festhalten.') +
+        sag('Ich gratuliere dir zu deiner Entscheidung! Wollen wir die Bestellung gleich gemeinsam machen?') +
+        tun('Bestellung Schritt für Schritt gemeinsam durchgehen.') +
+        zwischen('Notizen') +
+        '<div id="notizenPlatz"></div>') +
+      schritt(7,
+        sag('Als Nächstes begleite ich dich bei der Anwendung: Wir telefonieren per Video, du bist in deinem Badezimmer und wir wenden deine Produkte Schritt für Schritt gemeinsam an.') +
+        sag('Wann passt es dir?') +
+        zwischen('Folgetermin (Vermerk)') +
+        '<p class="leise">Nur zur Information – erscheint nicht in der Terminliste.</p><div class="zwei">' +
+        fText('h_folgeTyp', 'Termintyp', h.folgeTyp, { ph: 'z. B. Produktanwendung' }) + fDatum('h_folgeDatum', 'Datum', h.folgeDatum) + '</div>' +
+        sag('Vielen Dank, dass du heute bei mir warst und ich dich weiter begleiten darf!') +
+        zwischen('Ohne Kauf') +
+        sag('Danke, dass du heute dabei warst! Als kleines Dankeschön schenke ich dir Proben für ein paar Tage, damit du die Produkte selbst erleben kannst. Ich zeige dir in einem kurzen Anruf, wie du sie anwendest – passt es dir morgen früh oder abends?'));
   }
   function hautLesen(f) {
     var h = {};
@@ -652,7 +718,8 @@
             }).join('') + '</select><div class="leise" style="margin-top:6px">Noch nicht angelegt? <a href="#/kundin/neu">Neue Kundin anlegen</a></div></div>'
           : '<p class="leise">' + esc(name(km[kundinId])) + '</p>';
 
-        var html = '<form id="form" novalidate><div class="karte">' + kopfFeld +
+        var html = '<form id="form" novalidate><div data-nur="haut">' + ablaufKopfHtml() + '</div>' +
+          '<div class="karte" data-s="1">' + kopfFeld +
           fDatum('datum', 'Datum', b.datum || heute(), { pflicht: true }) +
           fWahl('art', 'Behandlung', ARTEN, b.art, { pflicht: true }) +
           '<div data-nur="wimpern"><div class="zwei">' + fText('padTyp', 'Pad-Typ', b.padTyp) + fText('groesse', 'Größe', b.groesse) + '</div></div>' +
@@ -664,17 +731,20 @@
           fText('raumtemperaturC', 'Raumtemperatur (°C)', zeigeZahl(b.raumtemperaturC), { zahl: true }) + '</div>' +
           fWahl('lotionZonen', 'Lotion-Zonen', ZONEN, b.lotionZonen, { mehrfach: true, vorl: true }) + '</div>' +
           '<div data-nur="makeup">' + fText('look', 'Look', b.look, { vorl: true }) + fText('augenform', 'Augenform', b.augenform, { vorl: true }) + '</div>' +
-          '<div data-nur="haut">' + hautHtml(b.haut || {}) + '<h3>Notizen</h3></div>' +
-          fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) +
-          '<div data-nur="haut">' + hautFolgeHtml(b.haut || {}) + '</div></div>' +
-          '<div class="karte"><h2>Fotos</h2>' +
-          fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, 'M5-Screenshot') +
-          '<div class="leise hidden" id="fotoHinweis" style="margin:-8px 0 12px">Vorher-, Nachher- und sonstige Fotos nur mit Einwilligung zur Foto-Dokumentation.</div>' +
+          '<div id="ergebnisFeld">' + fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) + '</div></div>' +
+          '<div data-nur="haut">' + hautSchritteHtml(b.haut || {}) + '</div>' +
+          '<div class="karte" data-s="7"><h2>Fotos</h2>' +
+          fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, FOTO_KATEGORIEN[0]) +
+          '<div class="leise hidden" id="fotoHinweis" style="margin:-8px 0 12px"></div>' +
           '<input type="file" id="fotoDatei" accept="image/*" multiple class="hidden">' +
           '<button type="button" class="knopf zweit voll" id="fotoNeu">+ Foto hinzufügen</button>' +
           '<div class="fotos" id="fotos" style="margin-top:12px"></div></div>' +
-          '<button class="knopf voll" type="submit">Speichern</button>' +
-          (id ? '<div class="knopfreihe"><button class="knopf gefahr" type="button" id="loeschen">Termin löschen</button></div>' : '') + '</form>';
+          '<button class="knopf voll nur-frei" type="submit">Speichern</button>' +
+          (id ? '<div class="knopfreihe" data-s="7"><button class="knopf gefahr" type="button" id="loeschen">Termin löschen</button></div>' : '') +
+          '<div data-nur="haut"><div class="ablauf-platz"></div><div class="ablauf-leiste">' +
+          '<button type="button" class="knopf zweit" id="schrittZurueck" aria-label="Vorheriger Schritt">‹</button>' +
+          '<button type="button" class="knopf" id="schrittWeiter">Weiter ›</button>' +
+          '<button type="submit" class="knopf hidden" id="schrittSpeichern">✓ Speichern</button></div></div></form>';
 
         return {
           titel: id ? 'Termin' : 'Termin erfassen', zurueck: zurueck, html: html,
@@ -683,17 +753,58 @@
             f.elements.datum.max = heute();
             function aktuelleKundin() { return waehlen ? wert(f, 'kundin') : kundinId; }
 
+            /* Hautanalyse = geführter Ablauf: immer nur ein Schritt sichtbar, Leiste mit Zurück / Weiter / Speichern */
+            var schrittNr = 1, ergebnisFeld = $('#ergebnisFeld', f);
+            function zeigeSchritt(n, ohneScroll) {
+              schrittNr = Math.max(1, Math.min(HAUT_SCHRITTE.length, n));
+              $$('[data-s]', f).forEach(function (s) { s.classList.toggle('aus', +s.getAttribute('data-s') !== schrittNr); });
+              $$('[data-zu-schritt]', f).forEach(function (b) {
+                var i = +b.getAttribute('data-zu-schritt');
+                b.className = i < schrittNr ? 'fertig' : i === schrittNr ? 'aktiv' : '';
+                b.setAttribute('aria-current', i === schrittNr ? 'step' : 'false');
+              });
+              $('#ablaufNr', f).textContent = 'Schritt ' + schrittNr + ' von ' + HAUT_SCHRITTE.length;
+              $('#ablaufName', f).textContent = HAUT_SCHRITTE[schrittNr - 1];
+              $('#schrittZurueck', f).disabled = schrittNr === 1;
+              var letzter = schrittNr === HAUT_SCHRITTE.length;
+              $('#schrittWeiter', f).classList.toggle('hidden', letzter);
+              $('#schrittSpeichern', f).classList.toggle('hidden', !letzter);
+              if (!ohneScroll) window.scrollTo(0, 0);
+            }
+            $$('[data-zu-schritt]', f).forEach(function (b) { b.onclick = function () { zeigeSchritt(+b.getAttribute('data-zu-schritt')); }; });
+            $('#schrittZurueck', f).onclick = function () { zeigeSchritt(schrittNr - 1); };
+            $('#schrittWeiter', f).onclick = function () { zeigeSchritt(schrittNr + 1); };
+            /* Gesprächsleitfaden ein-/ausblenden (Einstellung bleibt auf dem Gerät) */
+            var lf = $('#leitfadenAn', f);
+            lf.checked = localStorage.getItem('vs-crm-leitfaden') !== 'aus';
+            function leitfadenSchalten() { f.classList.toggle('ohne-leitfaden', !lf.checked); }
+            lf.addEventListener('change', function () { localStorage.setItem('vs-crm-leitfaden', lf.checked ? 'an' : 'aus'); leitfadenSchalten(); });
+            leitfadenSchalten();
+            /* Platzhalter im Leitfaden: Vorname der Kundin und gewählte Prioritäten */
+            function leitfadenFuellen() {
+              var k = km[aktuelleKundin()];
+              $$('[data-ph="name"]', f).forEach(function (s) { s.textContent = k ? k.vorname : 'liebe Kundin'; });
+              var p = [wert(f, 'h_prio1'), wert(f, 'h_prio2')].filter(Boolean);
+              $$('[data-ph="prio"]', f).forEach(function (s) {
+                s.innerHTML = p.length ? p.map(function (x) { return '<b class="prio">' + esc(x) + '</b>'; }).join(' und ') : 'deine Wünsche';
+              });
+            }
+
             function sichtbarkeit() {
-              var art = wert(f, 'art');
+              var art = wert(f, 'art'), haut = art === 'Hautanalyse';
               $$('[data-nur]', f).forEach(function (s) {
                 var n = s.getAttribute('data-nur');
                 var an = n === 'wimpern' ? art === 'Wimpernlifting' : n === 'lifting' ? (art === 'Wimpernlifting' || art === 'Augenbrauenlifting') :
-                  n === 'haut' ? art === 'Hautanalyse' : art === 'Make-up';
+                  n === 'haut' ? haut : art === 'Make-up';
                 s.classList.toggle('hidden', !an);
               });
+              f.classList.toggle('gefuehrt', haut);
               /* Bei der Hautanalyse fasst „Notizen“ Verwöhnprogramm, Produktempfehlung und Bestellung zusammen (F35) */
               var lbl = $('label[for="f-ergebnisAnmerkung"]', f);
-              lbl.textContent = art === 'Hautanalyse' ? 'Verwöhnprogramm, Produktempfehlung, Bestellung' : 'Ergebnis / Anmerkung';
+              lbl.textContent = haut ? 'Verwöhnprogramm, Produktempfehlung, Bestellung' : 'Ergebnis / Anmerkung';
+              (haut ? $('#notizenPlatz', f) : $('[data-s="1"]', f)).appendChild(ergebnisFeld);
+              if (haut) zeigeSchritt(schrittNr, true);
+              kundinAbhaengig();
             }
 
             /* „keine“ / „keines“ schließt die übrigen Auswahlen der Pflegeroutine aus und umgekehrt */
@@ -713,16 +824,20 @@
               if (p2.value && p2.value === p1.value) p2.value = '';
             }
             f.elements.h_prio1.addEventListener('change', prioAbgleich);
+            f.elements.h_prio1.addEventListener('change', leitfadenFuellen);
+            f.elements.h_prio2.addEventListener('change', leitfadenFuellen);
             prioAbgleich();
             /* Foto-Kategorien je nach Einwilligung der gewählten Kundin */
+            /* Allgemeine Fotos nur mit Einwilligung zur Foto-Dokumentation; Karteikartenfotos immer (F33) */
             function kundinAbhaengig() {
               var kid = aktuelleKundin(), erlaubt = fotoErlaubt(ewm[kid]);
-              $$('input[name=fotoKat]', f).forEach(function (i) {
-                var sperren = !erlaubt && i.value !== 'M5-Screenshot';
-                i.disabled = sperren;
-                if (sperren && i.checked) { i.checked = false; $('input[name=fotoKat][value="M5-Screenshot"]', f).checked = true; }
-              });
-              $('#fotoHinweis', f).classList.toggle('hidden', erlaubt || !kid);
+              $$('input[name=fotoKat]', f).forEach(function (i) { i.disabled = !erlaubt; });
+              $('#fotoNeu', f).disabled = !erlaubt;
+              var hw = $('#fotoHinweis', f);
+              hw.textContent = !kid ? 'Bitte zuerst die Kundin wählen.' :
+                'Keine Einwilligung zur Foto-Dokumentation – hier sind keine Fotos möglich.' + (wert(f, 'art') === 'Hautanalyse' ? ' Karteikartenfotos (Schritt 4) sind trotzdem erlaubt.' : '');
+              hw.classList.toggle('hidden', erlaubt);
+              leitfadenFuellen();
             }
             $$('input[name=art]', f).forEach(function (i) { i.addEventListener('change', sichtbarkeit); });
             f.elements.datum.addEventListener('change', kundinAbhaengig);
@@ -783,7 +898,7 @@
             var datei = $('#fotoDatei', f);
             $('#fotoNeu', f).onclick = function () { datei.click(); };
             datei.addEventListener('change', function () {
-              var kat = wert(f, 'fotoKat') || 'M5-Screenshot', dateien = Array.prototype.slice.call(datei.files || []);
+              var kat = wert(f, 'fotoKat') || FOTO_KATEGORIEN[0], dateien = Array.prototype.slice.call(datei.files || []);
               datei.value = '';
               fotosHinzufuegen(dateien, kat);
             });
@@ -828,10 +943,14 @@
                 datumFeld.scrollIntoView({ block: 'center', behavior: 'smooth' });
                 ok = false;
               }
-              if (!ok) return;
+              if (!ok) {
+                var falsch = $('.feld.ungueltig', f), s = falsch && falsch.closest('[data-s]');
+                if (f.classList.contains('gefuehrt') && s) { zeigeSchritt(+s.getAttribute('data-s'), true); falsch.scrollIntoView({ block: 'center' }); }
+                return;
+              }
               var kid = aktuelleKundin();
               var neueFotos = fotos.filter(function (e) { return e.neu; });
-              if (!fotoErlaubt(ewm[kid]) && neueFotos.some(function (e) { return e.f.kategorie !== 'M5-Screenshot' && !istGesichtsfoto(e.f.kategorie); })) {
+              if (!fotoErlaubt(ewm[kid]) && neueFotos.some(function (e) { return !istGesichtsfoto(e.f.kategorie); })) {
                 toast('Für diese Kundin liegt keine Einwilligung zur Foto-Dokumentation vor. Bitte die Fotos entfernen.');
                 return;
               }
@@ -1103,14 +1222,14 @@
       DB.put('befunde', { kundinId: anna.id, datum: (j - 2) + '-05-08', laengeInnen: 6, laengeMitte: 8.5, laengeAussen: 7, merkmale: ['fein', 'gerade'], sonstiges: '', augenform: 'Schlupflid' })
     ]);
     return Promise.all(puts).then(function () {
-      return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('M5', '#82766F', '#211D1D'),
+      return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('Detail', '#82766F', '#211D1D'),
         beispielbild('Links ' + (j - 1), '#B6AAA0', '#82766F'), beispielbild('Vorne ' + (j - 1), '#B6AAA0', '#82766F'), beispielbild('Rechts ' + (j - 1), '#B6AAA0', '#82766F'),
         beispielbild('Links ' + j, '#C6A4A5', '#652A39'), beispielbild('Vorne ' + j, '#C6A4A5', '#652A39'), beispielbild('Rechts ' + j, '#C6A4A5', '#652A39')]);
     }).then(function (b) {
       return Promise.all([
         DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Vorher', bild: b[0], datum: bAnna1.datum }),
         DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Nachher', bild: b[1], datum: bAnna1.datum }),
-        DB.put('fotos', { id: uid(), kundinId: lena.id, behandlungId: bLena1.id, kategorie: 'M5-Screenshot', bild: b[2], datum: bLena1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Sonstiges', bild: b[2], datum: bAnna1.datum }),
         DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht links', bild: b[3], datum: bMiaAlt.datum }),
         DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht vorne', bild: b[4], datum: bMiaAlt.datum }),
         DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht rechts', bild: b[5], datum: bMiaAlt.datum }),
