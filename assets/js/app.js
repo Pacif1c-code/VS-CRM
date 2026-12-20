@@ -2,13 +2,13 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '8.1.1.1';
+  var APP_VERSION = '8.1.2.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
   var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
   var SICHERUNG_TAGE = 180;
-  var DEMO_STAND = 3; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
+  var DEMO_STAND = 4; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -210,10 +210,10 @@
 
   function terminZeile(t) {
     var tage = tageZwischen(t.b.datum, heute());
-    var wann = tage <= 0 ? 'heute' : tage === 1 ? 'gestern' : 'vor ' + tage + ' Tagen';
+    var wann = tage <= 0 ? 'heute' : tage === 1 ? 'gestern' : tage <= 31 ? 'vor ' + tage + ' Tagen' : '';
     return '<li><a href="#/behandlung/' + esc(t.b.id) + '"><div class="avatar">' + esc(t.k ? initialen(t.k) : '?') + '</div>' +
       '<div class="mitte"><div class="titel">' + esc(name(t.k)) + '</div>' +
-      '<div class="unter">' + esc(wochentag(t.b.datum) + ', ' + fmt(t.b.datum) + ' · ' + wann + ' · ' + t.b.art) + '</div></div>' +
+      '<div class="unter">' + esc(wochentag(t.b.datum) + ', ' + fmt(t.b.datum) + (wann ? ' · ' + wann : '') + ' · ' + t.b.art) + '</div></div>' +
       '<span class="pfeil">›</span></a></li>';
   }
 
@@ -715,6 +715,7 @@
   }
 
   /* ---------- Termine (dokumentierte Behandlungen) ---------- */
+  /* Laufendes Jahr: Abschnitte nach Monaten. Vergangene Jahre: aufklappbare Jahresgruppe, darin Abschnitte nach Monaten. */
   function viewTermine() {
     return termineMitKundin().then(function (d) {
       var html = '<a class="knopf voll" href="#/termin/neu" style="margin-bottom:16px">+ Termin erfassen</a>';
@@ -722,17 +723,31 @@
         html += '<div class="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>' +
           '<input type="search" id="suche" placeholder="Name oder Behandlung suchen" aria-label="Termine durchsuchen" autocomplete="off"></div>';
       } else html += '<div class="karte"><p class="leer">Noch keine Termine erfasst.</p></div>';
-      var monat = '', gruppen = [];
+
+      var diesesJahr = parseISO(heute()).getFullYear();
+      var jahre = [];
       d.termine.forEach(function (t) {
-        var m = parseISO(t.b.datum).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
-        if (m !== monat) { gruppen.push({ titel: m, eintraege: [] }); monat = m; }
-        gruppen[gruppen.length - 1].eintraege.push(t);
+        var dt = parseISO(t.b.datum), j = dt.getFullYear(), m = dt.getMonth();
+        var jg = jahre[jahre.length - 1];
+        if (!jg || jg.jahr !== j) { jg = { jahr: j, monate: [], anzahl: 0 }; jahre.push(jg); }
+        var mg = jg.monate[jg.monate.length - 1];
+        if (!mg || mg.monat !== m) { mg = { monat: m, eintraege: [] }; jg.monate.push(mg); }
+        mg.eintraege.push(t); jg.anzahl++;
       });
-      gruppen.forEach(function (g) {
-        html += '<div class="karte" data-gruppe><h3>' + esc(g.titel) + ' <span class="leise">(' + g.eintraege.length + ')</span></h3><ul class="liste">' +
-          g.eintraege.map(function (t) {
+      function monatHtml(mg, jahr, mitJahr) {
+        var titel = new Date(jahr, mg.monat, 1).toLocaleDateString('de-DE', mitJahr ? { month: 'long', year: 'numeric' } : { month: 'long' });
+        return '<div class="karte" data-gruppe><h3>' + esc(titel) + ' <span class="leise">(' + mg.eintraege.length + ')</span></h3><ul class="liste">' +
+          mg.eintraege.map(function (t) {
             return terminZeile(t).replace('<li>', '<li data-suche="' + esc((name(t.k) + ' ' + (t.k ? t.k.nachname + ' ' + t.k.vorname : '') + ' ' + t.b.art).toLowerCase()) + '">');
           }).join('') + '</ul></div>';
+      }
+      jahre.forEach(function (jg) {
+        if (jg.jahr >= diesesJahr) {
+          html += jg.monate.map(function (mg) { return monatHtml(mg, jg.jahr, true); }).join('');
+        } else {
+          html += '<details class="jahr" data-jahr><summary><span class="jahr-titel">' + jg.jahr + '</span><span class="leise">' + jg.anzahl + ' Termin' + (jg.anzahl === 1 ? '' : 'e') +
+            '</span></summary><div class="jahr-inhalt">' + jg.monate.map(function (mg) { return monatHtml(mg, jg.jahr, false); }).join('') + '</div></details>';
+        }
       });
       if (d.termine.length) html += '<div class="karte hidden" id="keintreffer"><p class="leer">Keine Treffer.</p></div>';
       return {
@@ -744,7 +759,13 @@
             $$('[data-gruppe]', el).forEach(function (g) {
               var n = 0;
               $$('li[data-suche]', g).forEach(function (li) { var ok = li.getAttribute('data-suche').indexOf(q) >= 0; li.classList.toggle('hidden', !ok); if (ok) n++; });
-              g.classList.toggle('hidden', n === 0); gesamt += n;
+              g.classList.toggle('hidden', n === 0); g.setAttribute('data-treffer', n); gesamt += n;
+            });
+            /* Jahresgruppen: ohne Treffer ausblenden, bei Suche mit Treffern aufklappen, ohne Suche wieder zuklappen */
+            $$('[data-jahr]', el).forEach(function (j) {
+              var n = $$('[data-gruppe]', j).reduce(function (summe, g) { return summe + Number(g.getAttribute('data-treffer')); }, 0);
+              j.classList.toggle('hidden', n === 0);
+              j.open = q !== '' && n > 0;
             });
             $('#keintreffer', el).classList.toggle('hidden', gesamt > 0);
           });
@@ -895,15 +916,35 @@
     var bLena1 = { id: uid(), kundinId: lena.id, datum: addDays(h, -14), art: 'Augenbrauenlifting', padTyp: '', groesse: '', lotionen: 'Set B', lotion1Min: 6, lotion2Min: 5, farbe: 'Dunkelbraun', luftfeuchtigkeitProzent: 50, raumtemperaturC: 21.5, lotionZonen: ['Innen'], look: '', augenform: '', ergebnisAnmerkung: '' };
     var bLena2 = { id: uid(), kundinId: lena.id, datum: addDays(h, -5), art: 'Make-up', padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: 'Natürlich', augenform: 'Mandelform', ergebnisAnmerkung: 'Hochzeitsgast' };
     var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, -70), art: 'Hautanalyse', ergebnisAnmerkung: 'Erstberatung, M5-Auswertung als Screenshot.' };
-    var puts = [
+    /* Termine aus den Vorjahren (für die Jahresgruppen in der Termine-Ansicht) */
+    function alt(k, jahr, mmtt, art, felder) {
+      var b = { id: uid(), kundinId: k.id, datum: jahr + '-' + mmtt, art: art, padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '',
+        luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: '', augenform: '', ergebnisAnmerkung: '' };
+      Object.keys(felder || {}).forEach(function (n) { b[n] = felder[n]; });
+      return b;
+    }
+    var wl = { padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 8, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 46, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'] };
+    var bl = { lotionen: 'Set B', lotion1Min: 6, lotion2Min: 5, farbe: 'Dunkelbraun', luftfeuchtigkeitProzent: 52, raumtemperaturC: 21, lotionZonen: ['Innen'] };
+    var vorjahre = [
+      alt(anna, j - 1, '11-14', 'Wimpernlifting', wl),
+      alt(anna, j - 1, '09-22', 'Wimpernlifting', Object.assign({}, wl, { ergebnisAnmerkung: 'Leicht überlockt außen – nächstes Mal Größe S.' })),
+      alt(lena, j - 1, '09-03', 'Augenbrauenlifting', bl),
+      alt(lena, j - 1, '06-10', 'Make-up', { look: 'Abend', augenform: 'Mandelform', ergebnisAnmerkung: 'Abiball' }),
+      alt(mia, j - 1, '03-18', 'Hautanalyse', { ergebnisAnmerkung: 'Erste Hautanalyse.' }),
+      alt(anna, j - 1, '03-02', 'Wimpernlifting', wl),
+      alt(anna, j - 2, '12-05', 'Wimpernlifting', wl),
+      alt(lena, j - 2, '10-20', 'Make-up', { look: 'Natürlich', augenform: 'Mandelform' }),
+      alt(anna, j - 2, '05-08', 'Wimpernlifting', Object.assign({}, wl, { ergebnisAnmerkung: 'Erstbehandlung.' }))
+    ];
+    var puts = vorjahre.map(function (b) { return DB.put('behandlungen', b); }).concat([
       DB.put('kundinnen', anna), DB.put('kundinnen', lena), DB.put('kundinnen', mia),
       DB.put('behandlungen', bAnna1), DB.put('behandlungen', bAnna2), DB.put('behandlungen', bLena1), DB.put('behandlungen', bLena2), DB.put('behandlungen', bMia1),
-      DB.put('anamnesen', { id: uid(), kundinId: anna.id, datum: addDays(h, -42), vorherWimpernlifting: 'nein', vorherBrauenlifting: 'nein', allergien: 'ja', allergienText: 'Heuschnupfen', kreislaufEpilepsieDiabetesPanik: 'nein' }),
-      DB.put('anamnesen', { id: uid(), kundinId: mia.id, datum: h, vorherWimpernlifting: 'ja', vorherBrauenlifting: 'nein', allergien: 'nein', allergienText: '', kreislaufEpilepsieDiabetesPanik: 'nein' }),
-      DB.put('einwilligungen', { kundinId: anna.id, fotoDokumentation: 'ja', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: addDays(h, -42), einverstaendnisUnterschriebenAm: addDays(h, -42), stornoUnterschriebenAm: addDays(h, -42) }),
-      DB.put('einwilligungen', { kundinId: lena.id, fotoDokumentation: 'nein', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: addDays(h, -14), einverstaendnisUnterschriebenAm: addDays(h, -14), stornoUnterschriebenAm: addDays(h, -14) }),
-      DB.put('befunde', { kundinId: anna.id, datum: addDays(h, -42), laengeInnen: 6, laengeMitte: 8.5, laengeAussen: 7, merkmale: ['fein', 'gerade'], sonstiges: '', augenform: 'Schlupflid' })
-    ];
+      DB.put('anamnesen', { id: uid(), kundinId: anna.id, datum: (j - 2) + '-05-08', vorherWimpernlifting: 'nein', vorherBrauenlifting: 'nein', allergien: 'ja', allergienText: 'Heuschnupfen', kreislaufEpilepsieDiabetesPanik: 'nein' }),
+      DB.put('anamnesen', { id: uid(), kundinId: mia.id, datum: (j - 1) + '-03-18', vorherWimpernlifting: 'ja', vorherBrauenlifting: 'nein', allergien: 'nein', allergienText: '', kreislaufEpilepsieDiabetesPanik: 'nein' }),
+      DB.put('einwilligungen', { kundinId: anna.id, fotoDokumentation: 'ja', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: (j - 2) + '-05-08', einverstaendnisUnterschriebenAm: (j - 2) + '-05-08', stornoUnterschriebenAm: (j - 2) + '-05-08' }),
+      DB.put('einwilligungen', { kundinId: lena.id, fotoDokumentation: 'nein', veroeffentlichung: 'nein', instagramName: '', widerrufenAm: '', datenschutzUnterschriebenAm: (j - 2) + '-10-20', einverstaendnisUnterschriebenAm: (j - 2) + '-10-20', stornoUnterschriebenAm: (j - 2) + '-10-20' }),
+      DB.put('befunde', { kundinId: anna.id, datum: (j - 2) + '-05-08', laengeInnen: 6, laengeMitte: 8.5, laengeAussen: 7, merkmale: ['fein', 'gerade'], sonstiges: '', augenform: 'Schlupflid' })
+    ]);
     return Promise.all(puts).then(function () {
       return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('M5', '#82766F', '#211D1D')]);
     }).then(function (b) {

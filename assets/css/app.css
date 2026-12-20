@@ -185,3 +185,16 @@ fieldset { border: 0; margin: 0; padding: 0; }
 .fusszeile { color: var(--taupe); font-size: 12px; text-align: center; margin-top: 24px; }
 .bildbox { height: 72px; display: flex; align-items: center; }
 .bildbox img { max-height: 64px; max-width: 100%; }
+
+/* Jahresgruppen in der Termine-Ansicht */
+details.jahr { margin-bottom: 16px; }
+details.jahr > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; min-height: 56px;
+  padding: 8px 16px; background: var(--weiss); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(33, 29, 29, .08);
+}
+details.jahr > summary::-webkit-details-marker { display: none; }
+details.jahr > summary::before { content: "›"; color: var(--beere); font-size: 24px; line-height: 1; transition: transform .15s; }
+details.jahr[open] > summary::before { transform: rotate(90deg); }
+details.jahr > summary .jahr-titel { flex: 1; font-family: var(--font-headline); font-size: 24px; color: var(--beere); }
+details.jahr[open] > summary { margin-bottom: 12px; }
+.jahr-inhalt { padding-left: 12px; border-left: 2px solid var(--altrosa); margin-left: 8px; }
