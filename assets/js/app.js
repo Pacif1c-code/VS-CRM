@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '9.1.0.0';
+  var APP_VERSION = '9.1.1.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
@@ -643,7 +643,7 @@
         zwischen('Karteikartenfotos') +
         sag('Damit die Erfassung vollständig ist, machen wir jetzt noch Karteikartenfotos. Stell dich bitte kurz hin – für gute Qualität brauchen wir Licht von vorne.') +
         tun('Immer gleicher Ort, gleiche Belichtung, gleiches Format, neutraler Gesichtsausdruck ohne Mimik. Kamera auf 2-fach-Zoom.') +
-        '<div class="gesicht" id="gesicht"></div><input type="file" id="gesichtDatei" accept="image/*" class="hidden">' +
+        '<div class="gesicht" id="gesicht"></div><input type="file" id="gesichtDatei" accept="image/*" capture="environment" class="hidden">' +
         '<button type="button" class="knopf zweit voll" id="vergleichen" style="margin-top:12px">Mit vorheriger Hautanalyse vergleichen</button>' +
         '<div id="vergleich" style="margin-top:12px"></div>') +
       schritt(5,
@@ -873,21 +873,37 @@
               var box = $('#gesicht', f); box.innerHTML = '';
               GESICHT.forEach(function (g) {
                 var e = fotos.filter(function (x) { return x.f.kategorie === g[0]; }).pop();
+                var platz = document.createElement('div'); platz.className = 'slotbox';
                 var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'slot';
-                btn.innerHTML = (e ? '<img alt="' + esc(g[1]) + '" src="' + url(e.f.bild) + '">' : '<span class="plus">+</span>') +
+                btn.setAttribute('aria-label', e ? g[1] + ' ansehen' : g[1] + ' aufnehmen');
+                btn.innerHTML = (e ? '<img alt="' + esc(g[1]) + '" src="' + url(e.f.bild) + '">' :
+                  '<span class="kamera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Aufnehmen</span>') +
                   '<span class="kat">' + esc(g[1]) + (e && e.neu ? ' · neu' : '') + '</span>';
                 btn.onclick = function () {
                   if (e) fotoLoeschen(e);
                   else { gesichtZiel = g[0]; gesichtDatei.click(); }
                 };
-                box.appendChild(btn);
+                platz.appendChild(btn);
+                /* „X“: Foto sofort entfernen, um es neu aufzunehmen. Ältere, bereits gespeicherte Fotos nur nach Rückfrage. */
+                if (e) {
+                  var weg = document.createElement('button'); weg.type = 'button'; weg.className = 'weg';
+                  weg.setAttribute('aria-label', g[1] + ' entfernen'); weg.textContent = '×';
+                  weg.onclick = function () {
+                    if (!e.neu && !e.sitzung && !confirm('Dieses gespeicherte Foto löschen?')) return;
+                    (e.neu ? Promise.resolve() : DB.del('fotos', e.f.id)).then(function () {
+                      fotos.splice(fotos.indexOf(e), 1); zeigeFotos(); toast('Foto entfernt.');
+                    }).catch(fehler);
+                  };
+                  platz.appendChild(weg);
+                }
+                box.appendChild(platz);
               });
             }
             function fotosHinzufuegen(dateien, kat) {
               return dateien.reduce(function (kette, file) {
                 return kette.then(function () { return verkleinern(file, 1600, 'image/jpeg', 0.85); }).then(function (blob) {
                   var foto = { id: uid(), kundinId: aktuelleKundin(), behandlungId: bid, kategorie: kat, bild: blob, datum: heute() };
-                  if (id) return DB.put('fotos', foto).then(function () { fotos.push({ f: foto, neu: false }); });
+                  if (id) return DB.put('fotos', foto).then(function () { fotos.push({ f: foto, neu: false, sitzung: true }); });
                   fotos.push({ f: foto, neu: true });
                 });
               }, Promise.resolve()).then(function () {
