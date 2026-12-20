@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '8.1.1.0';
+  var APP_VERSION = '8.1.1.1';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
@@ -249,7 +249,7 @@
 
       var geb = geburtstageBald(d.kundinnen);
       if (geb.length) {
-        html += '<div class="karte hinweis"><h2>🎂 Geburtstage der nächsten 14 Tage</h2><ul class="liste">' + geb.map(function (x) {
+        html += '<div class="karte hinweis"><h2>🎂 Anstehende Geburtstage</h2><ul class="liste">' + geb.map(function (x) {
           var in_ = tageZwischen(heute(), x.geb);
           return '<li><a href="#/kundin/' + esc(x.k.id) + '"><div class="avatar">' + esc(initialen(x.k)) + '</div><div class="mitte">' +
             '<div class="titel">' + esc(name(x.k)) + '</div><div class="unter">' + esc(wochentag(x.geb) + ', ' + fmt(x.geb)) + ' · ' +
