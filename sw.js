@@ -1,5 +1,5 @@
 /* Offline-Zwischenspeicher. Lädt nur Dateien dieser App, keine fremden Adressen. */
-var CACHE = 'vs-crm-8.1.2.0';
+var CACHE = 'vs-crm-9.0.0.0';
 var DATEIEN = [
   './',
   'index.html',

@@ -2,13 +2,36 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '8.1.2.0';
+  var APP_VERSION = '9.0.0.0';
   var ARTEN = ['Wimpernlifting', 'Augenbrauenlifting', 'Hautanalyse', 'Make-up'];
   var MERKMALE = ['normal', 'fein', 'gerade', 'gebogen', 'matt', 'glänzend/fettig', 'gekräuselt', 'sonstiges'];
   var ZONEN = ['Innen', 'Mitte', 'Außen'];
   var FOTO_KATEGORIEN = ['M5-Screenshot', 'Vorher', 'Nachher', 'Sonstiges'];
+  /* Hautanalyse: Auswahllisten in der Reihenfolge des Beratungsablaufs */
+  var HAUT = {
+    gefuehl: ['Weich', 'Uneben / Rau', 'Schuppig'],
+    kollagen: ['eher schnell', 'eher langsam'],
+    poren: ['feinporig', 'gemischtporig', 'großporig'],
+    veraenderungen: ['Mitesser', 'Pickel / Unreinheiten', 'Trockenheit / Spannungsgefühl', 'Ölige / Fettige Haut', 'Augenschatten',
+      'Tränensäcke / Schwellungen', 'Starke Rötungen', 'Pigmentflecken', 'Falten / Antiaging', 'Schlupflider'],
+    einkauf: ['Supermarkt / Drogerie', 'Apotheke / Arzt / Kosmetikstudio', 'Online'],
+    /* [Schlüssel, Bezeichnung, Auswahl – letzter Eintrag schließt die anderen aus] */
+    routine: [
+      ['reinigung', 'Gesichtsreinigung', ['morgens', 'abends', 'keine']],
+      ['gesichtswasser', 'Gesichtswasser', ['morgens', 'abends', 'keines']],
+      ['serum', 'Serum', ['morgens', 'abends', 'keines']],
+      ['pflege', 'Pflege', ['Tagespflege', 'Nachtpflege', '24h Pflege', 'Keine']],
+      ['augenpflege', 'Augenpflege', ['morgens', 'abends', 'keine']]
+    ],
+    prioritaeten: ['Faltenreduktion', 'straffere Haut', 'Poren verfeinern', 'Rötungen / Couperose', 'Verbesserung von Pickeln / Entzündungen',
+      'mehr Glow', 'Narben', 'Schuppenflechte', 'Mitesser reduzieren', 'Fettigkeit reduzieren', 'Trockenheit reduzieren', 'Schlupflider',
+      'Tränensäcke', 'Nasolabialfalte']
+  };
+  /* Karteikartenfotos der Hautanalyse – immer erlaubt (F33) */
+  var GESICHT = [['Gesicht links', 'Linke Seite'], ['Gesicht vorne', 'Vorne'], ['Gesicht rechts', 'Rechte Seite']];
+  function istGesichtsfoto(kat) { return GESICHT.some(function (g) { return g[0] === kat; }); }
   var SICHERUNG_TAGE = 180;
-  var DEMO_STAND = 4; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
+  var DEMO_STAND = 5; // bei Änderung der Beispieldaten erhöhen – Vorschau lädt sie dann neu
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -555,6 +578,52 @@
     document.body.appendChild(ov);
   }
 
+  /* ---------- Hautanalyse: Formularabschnitt ---------- */
+  function hautHtml(h) {
+    function prio(nr) {
+      var n = 'h_prio' + nr, w = h['prio' + nr] || '';
+      return '<div class="feld"><label for="f-' + n + '">Priorität ' + nr + '</label><select id="f-' + n + '" name="' + n + '"><option value="">– keine Angabe –</option>' +
+        HAUT.prioritaeten.map(function (p) { return '<option' + (p === w ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></div>';
+    }
+    return '<h3>Vorbereitung</h3>' +
+      fJaNein('h_einwilligung', 'Einwilligung Datenschutz & Bildrechte', h.einwilligung) +
+      fJaNein('h_abgeschminkt', 'Abgeschminkt / abgereinigt', h.abgeschminkt) +
+      '<h3>Hauttest</h3>' +
+      fWahl('h_gefuehl', 'Hautgefühl (Verhornungstest)', HAUT.gefuehl, h.gefuehl, { mehrfach: true }) +
+      fText('h_gefuehlNotiz', 'Notiz Hautgefühl', h.gefuehlNotiz) +
+      fWahl('h_kollagen', 'Kollagen- und Feuchtigkeitstest', HAUT.kollagen, h.kollagen) +
+      fText('h_kollagenSekunden', 'Sekunden, bis die Haut wieder glatt ist', zeigeZahl(h.kollagenSekunden), { zahl: true }) +
+      fWahl('h_poren', 'Porentyp', HAUT.poren, h.poren) +
+      fWahl('h_veraenderungen', 'Hautveränderungen im Gesicht', HAUT.veraenderungen, h.veraenderungen, { mehrfach: true }) +
+      fText('h_veraenderungenNotiz', 'Notiz Hautveränderungen', h.veraenderungenNotiz) +
+      '<h3>Bisherige Gesichtspflege</h3>' +
+      fWahl('h_einkauf', 'Wo werden Pflegeprodukte gekauft?', HAUT.einkauf, h.einkauf, { mehrfach: true }) +
+      HAUT.routine.map(function (r) {
+        return fWahl('h_' + r[0], r[1], r[2], h[r[0]], { mehrfach: true }) + fText('h_' + r[0] + 'Notiz', 'Notiz ' + r[1], h[r[0] + 'Notiz']);
+      }).join('') +
+      fJaNein('h_peeling', 'Peeling', h.peeling) + fText('h_peelingNotiz', 'Notiz Peeling', h.peelingNotiz) +
+      fJaNein('h_masken', 'Masken', h.masken) + fText('h_maskenNotiz', 'Notiz Masken', h.maskenNotiz) +
+      '<h3>Prioritäten</h3>' + prio(1) + prio(2) +
+      '<h3>Karteikartenfotos</h3><p class="leise">Gleicher Ort, gleiches Licht, gleiches Format, neutraler Gesichtsausdruck, 2-fach-Zoom.</p>' +
+      '<div class="gesicht" id="gesicht"></div><input type="file" id="gesichtDatei" accept="image/*" class="hidden">' +
+      '<button type="button" class="knopf zweit voll" id="vergleichen" style="margin-top:12px">Mit vorheriger Hautanalyse vergleichen</button>' +
+      '<div id="vergleich" style="margin-top:12px"></div>';
+  }
+  function hautFolgeHtml(h) {
+    return '<h3>Folgetermin (Vermerk)</h3><p class="leise">Nur zur Information – erscheint nicht in der Terminliste.</p><div class="zwei">' +
+      fText('h_folgeTyp', 'Termintyp', h.folgeTyp, { ph: 'z. B. Produktanwendung' }) + fDatum('h_folgeDatum', 'Datum', h.folgeDatum) + '</div>';
+  }
+  function hautLesen(f) {
+    var h = {};
+    ['einwilligung', 'abgeschminkt', 'kollagen', 'poren', 'peeling', 'masken', 'prio1', 'prio2'].forEach(function (k) { h[k] = wert(f, 'h_' + k); });
+    ['gefuehl', 'veraenderungen', 'einkauf'].concat(HAUT.routine.map(function (r) { return r[0]; })).forEach(function (k) { h[k] = werte(f, 'h_' + k); });
+    ['gefuehlNotiz', 'veraenderungenNotiz', 'peelingNotiz', 'maskenNotiz', 'folgeTyp', 'folgeDatum']
+      .concat(HAUT.routine.map(function (r) { return r[0] + 'Notiz'; })).forEach(function (k) { h[k] = wert(f, 'h_' + k); });
+    h.kollagenSekunden = zahl(wert(f, 'h_kollagenSekunden'));
+    if (h.prio2 && h.prio2 === h.prio1) h.prio2 = '';
+    return h;
+  }
+
   /* Termin erfassen bzw. bearbeiten. Termine dokumentieren durchgeführte Behandlungen (Datum heute oder früher).
      Ohne kundinId und id (Aufruf über „Termin erfassen“) wird die Kundin im Formular gewählt. */
   function viewBehandlung(kundinId, id) {
@@ -595,7 +664,9 @@
           fText('raumtemperaturC', 'Raumtemperatur (°C)', zeigeZahl(b.raumtemperaturC), { zahl: true }) + '</div>' +
           fWahl('lotionZonen', 'Lotion-Zonen', ZONEN, b.lotionZonen, { mehrfach: true, vorl: true }) + '</div>' +
           '<div data-nur="makeup">' + fText('look', 'Look', b.look, { vorl: true }) + fText('augenform', 'Augenform', b.augenform, { vorl: true }) + '</div>' +
-          fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) + '</div>' +
+          '<div data-nur="haut">' + hautHtml(b.haut || {}) + '<h3>Notizen</h3></div>' +
+          fArea('ergebnisAnmerkung', 'Ergebnis / Anmerkung', b.ergebnisAnmerkung) +
+          '<div data-nur="haut">' + hautFolgeHtml(b.haut || {}) + '</div></div>' +
           '<div class="karte"><h2>Fotos</h2>' +
           fWahl('fotoKat', 'Kategorie', FOTO_KATEGORIEN, 'M5-Screenshot') +
           '<div class="leise hidden" id="fotoHinweis" style="margin:-8px 0 12px">Vorher-, Nachher- und sonstige Fotos nur mit Einwilligung zur Foto-Dokumentation.</div>' +
@@ -616,10 +687,33 @@
               var art = wert(f, 'art');
               $$('[data-nur]', f).forEach(function (s) {
                 var n = s.getAttribute('data-nur');
-                var an = n === 'wimpern' ? art === 'Wimpernlifting' : n === 'lifting' ? (art === 'Wimpernlifting' || art === 'Augenbrauenlifting') : art === 'Make-up';
+                var an = n === 'wimpern' ? art === 'Wimpernlifting' : n === 'lifting' ? (art === 'Wimpernlifting' || art === 'Augenbrauenlifting') :
+                  n === 'haut' ? art === 'Hautanalyse' : art === 'Make-up';
                 s.classList.toggle('hidden', !an);
               });
+              /* Bei der Hautanalyse fasst „Notizen“ Verwöhnprogramm, Produktempfehlung und Bestellung zusammen (F35) */
+              var lbl = $('label[for="f-ergebnisAnmerkung"]', f);
+              lbl.textContent = art === 'Hautanalyse' ? 'Verwöhnprogramm, Produktempfehlung, Bestellung' : 'Ergebnis / Anmerkung';
             }
+
+            /* „keine“ / „keines“ schließt die übrigen Auswahlen der Pflegeroutine aus und umgekehrt */
+            HAUT.routine.forEach(function (r) {
+              var kein = r[2][r[2].length - 1], gruppe = $$('input[name="h_' + r[0] + '"]', f);
+              gruppe.forEach(function (i) {
+                i.addEventListener('change', function () {
+                  if (!i.checked) return;
+                  gruppe.forEach(function (o) { if (o !== i && (i.value === kein || o.value === kein)) o.checked = false; });
+                });
+              });
+            });
+            /* Priorität 2 darf nicht gleich Priorität 1 sein */
+            function prioAbgleich() {
+              var p1 = f.elements.h_prio1, p2 = f.elements.h_prio2;
+              Array.prototype.forEach.call(p2.options, function (o) { o.disabled = !!o.value && o.value === p1.value; });
+              if (p2.value && p2.value === p1.value) p2.value = '';
+            }
+            f.elements.h_prio1.addEventListener('change', prioAbgleich);
+            prioAbgleich();
             /* Foto-Kategorien je nach Einwilligung der gewählten Kundin */
             function kundinAbhaengig() {
               var kid = aktuelleKundin(), erlaubt = fotoErlaubt(ewm[kid]);
@@ -639,21 +733,51 @@
             if (waehlen) f.elements.kundin.addEventListener('change', kundinAbhaengig);
             sichtbarkeit(); kundinAbhaengig();
 
+            function fotoLoeschen(eintrag) {
+              fotoOverlay(eintrag.f, function () {
+                (eintrag.neu ? Promise.resolve() : DB.del('fotos', eintrag.f.id)).then(function () {
+                  fotos.splice(fotos.indexOf(eintrag), 1); zeigeFotos(); toast('Foto gelöscht.');
+                }).catch(fehler);
+              });
+            }
+            /* Allgemeine Fotos (ohne Karteikartenfotos der Hautanalyse) */
             function zeigeFotos() {
-              var box = $('#fotos', f);
-              box.innerHTML = fotos.length ? '' : '<p class="leise" style="grid-column:1/-1">Noch keine Fotos.</p>';
-              fotos.forEach(function (eintrag, i) {
+              var box = $('#fotos', f), liste = fotos.filter(function (e) { return !istGesichtsfoto(e.f.kategorie); });
+              box.innerHTML = liste.length ? '' : '<p class="leise" style="grid-column:1/-1">Noch keine Fotos.</p>';
+              liste.forEach(function (eintrag) {
                 var btn = document.createElement('button'); btn.type = 'button';
                 btn.innerHTML = '<img alt="' + esc(eintrag.f.kategorie) + '" src="' + url(eintrag.f.bild) + '"><span class="kat">' + esc(eintrag.f.kategorie) + (eintrag.neu ? ' · neu' : '') + '</span>';
+                btn.onclick = function () { fotoLoeschen(eintrag); };
+                box.appendChild(btn);
+              });
+              zeigeGesicht();
+            }
+            /* Karteikartenfotos: drei feste Plätze (Linke Seite, Vorne, Rechte Seite) */
+            var gesichtZiel = null, gesichtDatei = $('#gesichtDatei', f);
+            function zeigeGesicht() {
+              var box = $('#gesicht', f); box.innerHTML = '';
+              GESICHT.forEach(function (g) {
+                var e = fotos.filter(function (x) { return x.f.kategorie === g[0]; }).pop();
+                var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'slot';
+                btn.innerHTML = (e ? '<img alt="' + esc(g[1]) + '" src="' + url(e.f.bild) + '">' : '<span class="plus">+</span>') +
+                  '<span class="kat">' + esc(g[1]) + (e && e.neu ? ' · neu' : '') + '</span>';
                 btn.onclick = function () {
-                  fotoOverlay(eintrag.f, function () {
-                    (eintrag.neu ? Promise.resolve() : DB.del('fotos', eintrag.f.id)).then(function () {
-                      fotos.splice(i, 1); zeigeFotos(); toast('Foto gelöscht.');
-                    }).catch(fehler);
-                  });
+                  if (e) fotoLoeschen(e);
+                  else { gesichtZiel = g[0]; gesichtDatei.click(); }
                 };
                 box.appendChild(btn);
               });
+            }
+            function fotosHinzufuegen(dateien, kat) {
+              return dateien.reduce(function (kette, file) {
+                return kette.then(function () { return verkleinern(file, 1600, 'image/jpeg', 0.85); }).then(function (blob) {
+                  var foto = { id: uid(), kundinId: aktuelleKundin(), behandlungId: bid, kategorie: kat, bild: blob, datum: heute() };
+                  if (id) return DB.put('fotos', foto).then(function () { fotos.push({ f: foto, neu: false }); });
+                  fotos.push({ f: foto, neu: true });
+                });
+              }, Promise.resolve()).then(function () {
+                zeigeFotos(); if (dateien.length) toast(id ? 'Foto gespeichert.' : 'Foto wird mit dem Termin gespeichert.');
+              }).catch(fehler);
             }
             zeigeFotos();
             var datei = $('#fotoDatei', f);
@@ -661,16 +785,38 @@
             datei.addEventListener('change', function () {
               var kat = wert(f, 'fotoKat') || 'M5-Screenshot', dateien = Array.prototype.slice.call(datei.files || []);
               datei.value = '';
-              dateien.reduce(function (kette, file) {
-                return kette.then(function () { return verkleinern(file, 1600, 'image/jpeg', 0.85); }).then(function (blob) {
-                  var foto = { id: uid(), kundinId: kundinId, behandlungId: bid, kategorie: kat, bild: blob, datum: heute() };
-                  if (id) return DB.put('fotos', foto).then(function () { fotos.push({ f: foto, neu: false }); });
-                  fotos.push({ f: foto, neu: true });
-                });
-              }, Promise.resolve()).then(function () {
-                zeigeFotos(); if (dateien.length) toast(id ? 'Foto gespeichert.' : 'Foto wird mit dem Termin gespeichert.');
-              }).catch(fehler);
+              fotosHinzufuegen(dateien, kat);
             });
+            gesichtDatei.addEventListener('change', function () {
+              var dateien = Array.prototype.slice.call(gesichtDatei.files || []).slice(0, 1);
+              gesichtDatei.value = '';
+              if (gesichtZiel) fotosHinzufuegen(dateien, gesichtZiel);
+            });
+
+            /* Vergleich mit der letzten früheren Hautanalyse dieser Kundin, die Karteikartenfotos hat */
+            $('#vergleichen', f).onclick = function () {
+              var kid = aktuelleKundin(), box = $('#vergleich', f);
+              if (!kid) { toast('Bitte zuerst die Kundin wählen.'); return; }
+              var datum = wert(f, 'datum') || heute();
+              Promise.all([DB.by('behandlungen', 'kundinId', kid), DB.by('fotos', 'kundinId', kid)]).then(function (r) {
+                var frueher = r[0].filter(function (x) { return x.id !== bid && x.art === 'Hautanalyse' && x.datum <= datum; })
+                  .sort(function (a, c) { return a.datum < c.datum ? 1 : -1; });
+                var vor = null, vorFotos = [];
+                for (var i = 0; i < frueher.length && !vor; i++) {
+                  vorFotos = r[1].filter(function (p) { return p.behandlungId === frueher[i].id && istGesichtsfoto(p.kategorie); });
+                  if (vorFotos.length) vor = frueher[i];
+                }
+                if (!vor) { box.innerHTML = '<p class="leise">Keine frühere Hautanalyse mit Karteikartenfotos vorhanden.</p>'; return; }
+                box.innerHTML = '<div class="vergleich"><div></div><div class="vk">' + esc(fmt(vor.datum)) + '</div><div class="vk">' + esc(fmt(datum)) + '</div>' +
+                  GESICHT.map(function (g) {
+                    var alt = vorFotos.filter(function (p) { return p.kategorie === g[0]; }).pop();
+                    var jetzt = fotos.filter(function (e) { return e.f.kategorie === g[0]; }).pop();
+                    return '<div class="vk">' + esc(g[1]) + '</div>' +
+                      '<div class="vb">' + (alt ? '<img alt="" src="' + url(alt.bild) + '">' : '–') + '</div>' +
+                      '<div class="vb">' + (jetzt ? '<img alt="" src="' + url(jetzt.f.bild) + '">' : '–') + '</div>';
+                  }).join('') + '</div>';
+              }).catch(fehler);
+            };
 
             f.addEventListener('submit', function (ev) {
               ev.preventDefault();
@@ -685,7 +831,7 @@
               if (!ok) return;
               var kid = aktuelleKundin();
               var neueFotos = fotos.filter(function (e) { return e.neu; });
-              if (!fotoErlaubt(ewm[kid]) && neueFotos.some(function (e) { return e.f.kategorie !== 'M5-Screenshot'; })) {
+              if (!fotoErlaubt(ewm[kid]) && neueFotos.some(function (e) { return e.f.kategorie !== 'M5-Screenshot' && !istGesichtsfoto(e.f.kategorie); })) {
                 toast('Für diese Kundin liegt keine Einwilligung zur Foto-Dokumentation vor. Bitte die Fotos entfernen.');
                 return;
               }
@@ -697,6 +843,7 @@
                 farbe: lift ? wert(f, 'farbe') : '', luftfeuchtigkeitProzent: lift ? zahl(wert(f, 'luftfeuchtigkeitProzent')) : null,
                 raumtemperaturC: lift ? zahl(wert(f, 'raumtemperaturC')) : null, lotionZonen: lift ? werte(f, 'lotionZonen') : [],
                 look: mu ? wert(f, 'look') : '', augenform: mu ? wert(f, 'augenform') : '',
+                haut: art === 'Hautanalyse' ? hautLesen(f) : null,
                 ergebnisAnmerkung: wert(f, 'ergebnisAnmerkung')
               };
               DB.put('behandlungen', neu).then(function () {
@@ -915,7 +1062,17 @@
     var bAnna2 = { id: uid(), kundinId: anna.id, datum: addDays(h, -2), art: 'Wimpernlifting', padTyp: 'Silikon', groesse: 'M', lotionen: 'Set A', lotion1Min: 7, lotion2Min: 6, farbe: 'Schwarz', luftfeuchtigkeitProzent: 47, raumtemperaturC: 22, lotionZonen: ['Mitte', 'Außen'], look: '', augenform: '', ergebnisAnmerkung: 'Einwirkzeit verkürzt, sehr zufrieden.' };
     var bLena1 = { id: uid(), kundinId: lena.id, datum: addDays(h, -14), art: 'Augenbrauenlifting', padTyp: '', groesse: '', lotionen: 'Set B', lotion1Min: 6, lotion2Min: 5, farbe: 'Dunkelbraun', luftfeuchtigkeitProzent: 50, raumtemperaturC: 21.5, lotionZonen: ['Innen'], look: '', augenform: '', ergebnisAnmerkung: '' };
     var bLena2 = { id: uid(), kundinId: lena.id, datum: addDays(h, -5), art: 'Make-up', padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '', luftfeuchtigkeitProzent: null, raumtemperaturC: null, lotionZonen: [], look: 'Natürlich', augenform: 'Mandelform', ergebnisAnmerkung: 'Hochzeitsgast' };
-    var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, -70), art: 'Hautanalyse', ergebnisAnmerkung: 'Erstberatung, M5-Auswertung als Screenshot.' };
+    /* Hautanalysen (Vorjahr und aktuell) mit strukturierten Angaben und Karteikartenfotos */
+    var hautAlt = { einwilligung: 'ja', abgeschminkt: 'ja', gefuehl: ['Uneben / Rau'], gefuehlNotiz: 'Wangen trocken', kollagen: 'eher langsam', kollagenSekunden: 4,
+      poren: 'gemischtporig', veraenderungen: ['Trockenheit / Spannungsgefühl', 'Augenschatten', 'Tränensäcke / Schwellungen'], veraenderungenNotiz: '',
+      einkauf: ['Supermarkt / Drogerie'], reinigung: ['abends'], reinigungNotiz: '', gesichtswasser: ['keines'], gesichtswasserNotiz: '', serum: ['keines'], serumNotiz: '',
+      pflege: ['Tagespflege'], pflegeNotiz: '', augenpflege: ['keine'], augenpflegeNotiz: '', peeling: 'nein', peelingNotiz: '', masken: 'ja', maskenNotiz: 'ca. 1× im Monat',
+      prio1: 'Trockenheit reduzieren', prio2: 'Tränensäcke', folgeTyp: 'Produktanwendung', folgeDatum: (j - 1) + '-03-25' };
+    var hautNeu = Object.assign({}, hautAlt, { gefuehl: ['Weich'], gefuehlNotiz: '', kollagen: 'eher schnell', kollagenSekunden: 2,
+      veraenderungen: ['Augenschatten'], reinigung: ['morgens', 'abends'], serum: ['abends'], pflege: ['24h Pflege'], augenpflege: ['morgens', 'abends'],
+      prio1: 'mehr Glow', prio2: 'Tränensäcke', folgeTyp: '', folgeDatum: '' });
+    var bMia1 = { id: uid(), kundinId: mia.id, datum: addDays(h, -70), art: 'Hautanalyse', haut: hautNeu, ergebnisAnmerkung: 'Verwöhnprogramm durchgeführt, Haut deutlich ausgeglichener. Variante Basis gewählt.' };
+    var bMiaAlt = { id: uid(), kundinId: mia.id, datum: (j - 1) + '-03-18', art: 'Hautanalyse', haut: hautAlt, ergebnisAnmerkung: 'Erste Hautanalyse. Offen für Produktempfehlung, Variante Optimal; Bestellung aufgegeben.' };
     /* Termine aus den Vorjahren (für die Jahresgruppen in der Termine-Ansicht) */
     function alt(k, jahr, mmtt, art, felder) {
       var b = { id: uid(), kundinId: k.id, datum: jahr + '-' + mmtt, art: art, padTyp: '', groesse: '', lotionen: '', lotion1Min: null, lotion2Min: null, farbe: '',
@@ -930,7 +1087,7 @@
       alt(anna, j - 1, '09-22', 'Wimpernlifting', Object.assign({}, wl, { ergebnisAnmerkung: 'Leicht überlockt außen – nächstes Mal Größe S.' })),
       alt(lena, j - 1, '09-03', 'Augenbrauenlifting', bl),
       alt(lena, j - 1, '06-10', 'Make-up', { look: 'Abend', augenform: 'Mandelform', ergebnisAnmerkung: 'Abiball' }),
-      alt(mia, j - 1, '03-18', 'Hautanalyse', { ergebnisAnmerkung: 'Erste Hautanalyse.' }),
+      bMiaAlt,
       alt(anna, j - 1, '03-02', 'Wimpernlifting', wl),
       alt(anna, j - 2, '12-05', 'Wimpernlifting', wl),
       alt(lena, j - 2, '10-20', 'Make-up', { look: 'Natürlich', augenform: 'Mandelform' }),
@@ -946,12 +1103,20 @@
       DB.put('befunde', { kundinId: anna.id, datum: (j - 2) + '-05-08', laengeInnen: 6, laengeMitte: 8.5, laengeAussen: 7, merkmale: ['fein', 'gerade'], sonstiges: '', augenform: 'Schlupflid' })
     ]);
     return Promise.all(puts).then(function () {
-      return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('M5', '#82766F', '#211D1D')]);
+      return Promise.all([beispielbild('Vorher', '#B6AAA0', '#82766F'), beispielbild('Nachher', '#C6A4A5', '#652A39'), beispielbild('M5', '#82766F', '#211D1D'),
+        beispielbild('Links ' + (j - 1), '#B6AAA0', '#82766F'), beispielbild('Vorne ' + (j - 1), '#B6AAA0', '#82766F'), beispielbild('Rechts ' + (j - 1), '#B6AAA0', '#82766F'),
+        beispielbild('Links ' + j, '#C6A4A5', '#652A39'), beispielbild('Vorne ' + j, '#C6A4A5', '#652A39'), beispielbild('Rechts ' + j, '#C6A4A5', '#652A39')]);
     }).then(function (b) {
       return Promise.all([
         DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Vorher', bild: b[0], datum: bAnna1.datum }),
         DB.put('fotos', { id: uid(), kundinId: anna.id, behandlungId: bAnna1.id, kategorie: 'Nachher', bild: b[1], datum: bAnna1.datum }),
-        DB.put('fotos', { id: uid(), kundinId: lena.id, behandlungId: bLena1.id, kategorie: 'M5-Screenshot', bild: b[2], datum: bLena1.datum })
+        DB.put('fotos', { id: uid(), kundinId: lena.id, behandlungId: bLena1.id, kategorie: 'M5-Screenshot', bild: b[2], datum: bLena1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht links', bild: b[3], datum: bMiaAlt.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht vorne', bild: b[4], datum: bMiaAlt.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMiaAlt.id, kategorie: 'Gesicht rechts', bild: b[5], datum: bMiaAlt.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMia1.id, kategorie: 'Gesicht links', bild: b[6], datum: bMia1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMia1.id, kategorie: 'Gesicht vorne', bild: b[7], datum: bMia1.datum }),
+        DB.put('fotos', { id: uid(), kundinId: mia.id, behandlungId: bMia1.id, kategorie: 'Gesicht rechts', bild: b[8], datum: bMia1.datum })
       ]);
     }).then(function () {
       return einstellungen().then(function (e) { e.demoGeladen = DEMO_STAND; return DB.put('einstellungen', e); });

@@ -198,3 +198,18 @@ details.jahr[open] > summary::before { transform: rotate(90deg); }
 details.jahr > summary .jahr-titel { flex: 1; font-family: var(--font-headline); font-size: 24px; color: var(--beere); }
 details.jahr[open] > summary { margin-bottom: 12px; }
 .jahr-inhalt { padding-left: 12px; border-left: 2px solid var(--altrosa); margin-left: 8px; }
+
+/* Hautanalyse: Karteikartenfotos und Vergleich */
+.gesicht { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.gesicht .slot {
+  position: relative; aspect-ratio: 3 / 4; padding: 0; border: 1px dashed var(--greige); border-radius: 10px; overflow: hidden;
+  background: var(--creme); cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.gesicht .slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gesicht .slot .plus { font-size: 32px; color: var(--beere); }
+.gesicht .slot .kat { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(33, 29, 29, .7); color: #fff; font-size: 12px; padding: 3px 4px; text-align: center; }
+.vergleich { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 8px; align-items: center; }
+.vergleich .vk { font-size: 13px; font-weight: 600; color: var(--taupe); text-align: center; }
+.vergleich .vb { aspect-ratio: 3 / 4; background: var(--creme); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--taupe); }
+.vergleich .vb img { width: 100%; height: 100%; object-fit: cover; }
+#inhalt h3 { margin-top: 20px; }
